@@ -152,7 +152,7 @@
         t.start.strftime('%d.%m %H:%M') }} - {{ t.vehicle_label }}{% if t.driver_name %}, {{ t.driver_name }} {{
         t.driver_phone or '' }}{% endif %}</div>{% else %}-{% endfor %}</div>
     <div class="line">Food arrangement: {{ req.food_arrangement or '-' }}</div>
-    <div class="line">Ticket Arrangement: {{ req.ticket_arrangement or '-' }}</div>
+    <div class="line">Ticket Arrangement: {{ req.clean_ticket_arrangement or req.ticket_arrangement or '-' }}</div>
   </div>
   <div class="sig"><span></span><span style="text-align:center">Signature<br><br>{{ req.arranged_by.name if
       req.arranged_by else '' }}<br>Admin Authority</span></div>

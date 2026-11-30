@@ -1,4 +1,4 @@
-{{ req.site.name if req.site else 'Docket' }} · Guest Requisition Arrangements
+{{ req.site.name if req.site else 'One Nest' }} · Guest Requisition Arrangements
 Requisition: {{ req.req_no }}
 Applicant: {{ req.applicant.name }} ({{ req.department or '' }})
 Visit: {{ req.visit_type }}{% if req.purpose %} - {{ req.purpose }}{% endif %}
@@ -19,7 +19,7 @@ REQUESTED VS. ARRANGED:
   {{ req.clean_vehicle_note }}{% endif %}
 - Food: {{ 'YES' if req.need_food else 'NO' }}{% if req.food_arrangement %} | Arranged: {{ req.food_arrangement }}{% endif %}{% if req.clean_food_note %}
   {{ req.clean_food_note }}{% endif %}
-- Tickets: {{ 'YES' if req.need_ticket else 'NO' }}{% if req.ticket_arrangement %} | Arranged: {{ req.ticket_arrangement }}{% endif %}
+- Tickets: {{ 'YES' if req.need_ticket else 'NO' }}{% if req.clean_ticket_arrangement %} | Arranged: {{ req.clean_ticket_arrangement }}{% elif req.ticket_arrangement %} | Arranged: {{ req.ticket_arrangement }}{% endif %}
 {% if req.desk_remarks %}Desk remarks: {{ req.desk_remarks }}{% endif %}
 
 {% if req.trips %}VEHICLE TRIPS:
@@ -29,4 +29,4 @@ REQUESTED VS. ARRANGED:
 {% endfor %}{% endif %}
 
 Best regards,
-Docket Administration Desk
+One Nest Administration Desk

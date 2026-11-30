@@ -76,11 +76,11 @@ def seed():
         gh1 = GuestHouse(name="Jaigarh Guest House", location="Jaigarh", contact_phone="02357-000000", site_id=site_jgd.id)
         gh2 = GuestHouse(name="Colony Guest House", location="Port colony", site_id=site_jgd.id)
         db.session.add_all([gh1, gh2])
-        for no, kind, beds in [("101", "Single", 1), ("102", "Double", 2), ("103", "Double", 2), ("104", "Suite", 2),
+        for no, kind, cap in [("101", "Single", 1), ("102", "Double", 2), ("103", "Double", 2), ("104", "Suite", 2),
                                ("105", "Twin", 2), ("106", "Single", 1)]:
-            db.session.add(Room(guest_house=gh1, room_no=no, room_type=kind, capacity=beds, site_id=site_jgd.id))
-        for no, kind, beds in [("A1", "Double", 2), ("A2", "Double", 2), ("A3", "Dormitory", 6)]:
-            db.session.add(Room(guest_house=gh2, room_no=no, room_type=kind, capacity=beds, site_id=site_jgd.id))
+            db.session.add(Room(guest_house=gh1, room_no=no, room_type=kind, capacity=cap, site_id=site_jgd.id))
+        for no, kind, cap in [("A1", "Double", 2), ("A2", "Double", 2), ("A3", "Dormitory", 6)]:
+            db.session.add(Room(guest_house=gh2, room_no=no, room_type=kind, capacity=cap, site_id=site_jgd.id))
         db.session.add_all([
             Hotel(name="Sea View Residency", city="Ratnagiri", phone="02352-000000", tariff="Rs 4,500 + tax (CP)"),
             Hotel(name="Harbour Inn", city="Ganpatipule", phone="02357-111111", tariff="Rs 3,800 (EP)"),

@@ -86,9 +86,9 @@
             <div data-when="guest_house"><select name="{{ p }}room_id" aria-label="Room"><option value="">- room -</option>
               {% for room in rooms %}{% set clash = busy.get(gst.id, {}).get(room.id) %}
                 <option value="{{ room.id }}" {{ 'selected' if gst.room_id == room.id }} {{ 'disabled' if clash and gst.room_id != room.id }}>
-                  {{ room }} · {{ room.room_type }} · {{ room.capacity }} bed{{ 's' if room.capacity != 1 }}{% if clash %} - taken by {{ clash[0].name }} ({{ clash[0].request.req_no }}){% endif %}</option>
+                  {{ room }} · {{ room.room_type }} · Occupancy: {{ room.capacity }}{% if clash %} - taken by {{ clash[0].name }} ({{ clash[0].request.req_no }}){% endif %}</option>
               {% endfor %}</select>
-              <div class="help">Rooms held by other requests for these dates are greyed out. Guests of this request may share up to the bed count.</div></div>
+              <div class="help">Rooms held by other requests for these dates are greyed out. Guests of this request may share up to the room occupancy.</div></div>
             <div data-when="hotel"><select name="{{ p }}hotel_id" aria-label="Hotel"><option value="">- hotel -</option>
               {% for h in hotels %}<option value="{{ h.id }}" {{ 'selected' if gst.hotel_id == h.id }}>{{ h }}{% if h.tariff %} · {{ h.tariff }}{% endif %}</option>{% endfor %}</select>
               <div class="row" style="margin-top:4px;flex-wrap:nowrap">
@@ -145,23 +145,95 @@
         <span class="muted" style="font-size:11px">Select to add location</span>
       </div>
       <textarea id="food_arrangement" name="food_arrangement" rows="3" placeholder="Dining venue, meal timings, caterer/canteen instructions…">{{ req.food_arrangement or '' }}</textarea></div>
-    <div class="field"><label for="ticket_arrangement">Ticket arrangement</label>
-      <div class="help" style="margin:-2px 0 4px;white-space:pre-line">Asked: {{ yn(req.need_ticket) }}{% if req.clean_ticket_note %} - “{{ req.clean_ticket_note }}”{% endif %}</div>
-      <textarea id="ticket_arrangement" name="ticket_arrangement" rows="3" placeholder="PNR / flight no., timings, fare…">{{ req.ticket_arrangement or '' }}</textarea></div>
+    {% if req.is_two_way_ticket %}
+      {% set t_data = req.ticket_data %}
+      {% set arr_data = req.ticket_arr_data %}
+      <div class="field span2" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:16px;margin:8px 0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+          <label style="margin:0;font-size:13.5px;font-weight:700;color:#0f172a;display:flex;align-items:center;gap:6px;">
+            <span>✈️ Travel Ticket Arrangement</span>
+            <span class="badge" style="background:#e0f2fe;color:#0369a1;font-size:11px;">Two way (Round trip)</span>
+          </label>
+          {% if arr_data.get('return') or (req.ticket_arrangement and 'Return' in req.ticket_arrangement and 'Open' not in req.ticket_arrangement) %}
+            <span class="badge b-approved" style="font-size:11px;">Both Journeys Arranged</span>
+          {% else %}
+            <span class="badge" style="background:#fef3c7;color:#92400e;font-size:11px;">Return Journey Open</span>
+          {% endif %}
+        </div>
+        
+        <div class="help" style="margin-bottom:14px;font-size:12.5px;color:#475569;background:#fff;border:1px solid #e2e8f0;padding:8px 12px;border-radius:6px;white-space:pre-line;"><b>Requisition Details:</b>
+{{ req.clean_ticket_note or 'Ticket requested.' }}</div>
+
+        <div style="display:grid;grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:16px;">
+          <!-- First Journey (Onward): MUST be filled -->
+          <div style="background:#fff;border:1px solid #93c5fd;border-radius:6px;padding:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:13px;font-weight:700;color:#1d4ed8;">1. Onward Ticket (First Journey)</span>
+              <span style="font-size:11px;font-weight:700;color:#dc2626;">* Required</span>
+            </div>
+            <div style="font-size:12px;color:#64748b;margin-bottom:8px;line-height:1.4;">
+              <b>Route:</b> {{ t_data.get('from') or 'Origin' }} → {{ t_data.get('to') or 'Destination' }}
+              {% if t_data.get('travel_date') %}<br><b>Date:</b> {{ t_data.get('travel_date') }}{% endif %}
+              {% if t_data.get('travel_pref') %}<span class="muted"> ({{ t_data.get('travel_pref') }})</span>{% endif %}
+            </div>
+            <label for="onward_ticket_arrangement" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">
+              Onward Booking Details <span style="color:#dc2626;">*</span>
+            </label>
+            <textarea id="onward_ticket_arrangement" name="onward_ticket_arrangement" rows="3" placeholder="Flight / Train no., PNR, Departure time, Seat, Fare…" style="width:100%;box-sizing:border-box;font-size:13px;">{{ arr_data.get('onward') or (req.clean_ticket_arrangement if not arr_data else '') }}</textarea>
+          </div>
+
+          <!-- Return Journey: Open until filled by Admin -->
+          <div style="background:#fff;border:1px solid #86efac;border-radius:6px;padding:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:13px;font-weight:700;color:#15803d;">2. Return Ticket (Return Journey)</span>
+              <span class="badge" style="background:#fef3c7;color:#92400e;font-size:10.5px;">Open until filled</span>
+            </div>
+            
+            <!-- Return Route Details (Can be filled / updated by admin) -->
+            <div style="display:grid;grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:10px;">
+              <div>
+                <label for="ticket_ret_from" style="font-size:11px;font-weight:600;display:block;color:#475569;margin-bottom:2px;">Return From</label>
+                <input type="text" id="ticket_ret_from" name="ticket_ret_from" value="{{ arr_data.get('return_from') or t_data.get('return_from') or t_data.get('to') or '' }}" placeholder="Return origin" style="width:100%;font-size:12px;padding:4px 8px;box-sizing:border-box;">
+              </div>
+              <div>
+                <label for="ticket_ret_to" style="font-size:11px;font-weight:600;display:block;color:#475569;margin-bottom:2px;">Return To</label>
+                <input type="text" id="ticket_ret_to" name="ticket_ret_to" value="{{ arr_data.get('return_to') or t_data.get('return_to') or t_data.get('from') or '' }}" placeholder="Return destination" style="width:100%;font-size:12px;padding:4px 8px;box-sizing:border-box;">
+              </div>
+              <div style="grid-column: span 2;">
+                <label for="ticket_ret_date" style="font-size:11px;font-weight:600;display:block;color:#475569;margin-bottom:2px;">Return Travel Date</label>
+                <input type="date" id="ticket_ret_date" name="ticket_ret_date" value="{{ arr_data.get('return_date') or t_data.get('return_date') or '' }}" style="width:100%;font-size:12px;padding:4px 8px;box-sizing:border-box;">
+              </div>
+            </div>
+
+            <label for="return_ticket_arrangement" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">
+              Return Booking Details <span style="font-size:11px;color:#64748b;font-weight:normal;">(Leave blank if return is pending/open)</span>
+            </label>
+            <textarea id="return_ticket_arrangement" name="return_ticket_arrangement" rows="3" placeholder="Leave empty if return journey is not booked yet (will remain OPEN)..." style="width:100%;box-sizing:border-box;font-size:13px;">{{ arr_data.get('return') or '' }}</textarea>
+            <div class="help" style="font-size:11px;margin-top:4px;color:#64748b;">
+              If return booking is not ready, you can finalize now. Return will show as <b>Open</b> and can be arranged anytime later.
+            </div>
+          </div>
+        </div>
+      </div>
+    {% else %}
+      <div class="field"><label for="ticket_arrangement">Ticket arrangement</label>
+        <div class="help" style="margin:-2px 0 4px;white-space:pre-line">Asked: {{ yn(req.need_ticket) }}{% if req.clean_ticket_note %} - “{{ req.clean_ticket_note }}”{% endif %}</div>
+        <textarea id="ticket_arrangement" name="ticket_arrangement" rows="3" placeholder="PNR / flight no., timings, fare…">{{ req.clean_ticket_arrangement or req.ticket_arrangement or '' }}</textarea></div>
+    {% endif %}
     <div class="field span2"><label for="desk_remarks">Desk remarks</label><textarea id="desk_remarks" name="desk_remarks" rows="2">{{ req.desk_remarks or '' }}</textarea></div>
   </section>
 
   <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
-    {% if req.status == 'arranged' %}
+    {% if req.status in ('arranged', 'arranged_pending') %}
       <button class="btn btn-primary" name="action" value="finalize" style="font-weight:600">
-        💾 Save &amp; send updated email to requester (CC hierarchy)
+        💾 Submit updated arrangement for Admin Head approval
       </button>
       <button class="btn" name="action" value="save">
-        Save changes without sending email
+        Save changes as draft
       </button>
     {% else %}
-      <button class="btn btn-primary" name="action" value="finalize">
-        Confirm arrangement &amp; send email
+      <button class="btn btn-primary" name="action" value="finalize" style="font-weight:600">
+        Confirm &amp; submit for Admin Head approval
       </button>
       <button class="btn" name="action" value="save">
         Save draft

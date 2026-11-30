@@ -500,6 +500,7 @@
   <button type="button" class="desk-tab-link" data-target="tab-requests">
     <span>📋 Action Queue</span>
     {% if to_arrange %}<span class="desk-tab-badge" style="background:#fee2e2;color:#b91c1c">{{ to_arrange|length }} to arrange</span>{% endif %}
+    {% if pending_ah %}<span class="desk-tab-badge" style="background:#fef3c7;color:#92400e">{{ pending_ah|length }} awaiting head</span>{% endif %}
   </button>
 </div>
 
@@ -540,7 +541,7 @@
                     <b style="font-size:14px;color:#1e293b">{{ r.room_no }}</b>
                     <span class="badge" style="font-size:10px">{{ r.room_type }}</span>
                   </div>
-                  <div class="small muted" style="margin-top:3px">{{ r.capacity }} Bed{{ 's' if r.capacity != 1 }}{% if r.amenities %} · {{ r.amenities }}{% endif %}</div>
+                  <div class="small muted" style="margin-top:3px">Occupancy: {{ r.capacity }}{% if r.amenities %} · {{ r.amenities }}{% endif %}</div>
                   {% if not r.is_active %}<span class="badge b-rejected" style="font-size:9.5px;margin-top:2px">Maintenance</span>{% endif %}
                 </td>
 
@@ -549,7 +550,7 @@
                     {% if day.status == 'vacant' %}
                       <div class="slot-tile vacant" title="Room {{ r.room_no }} is vacant on {{ day.date.strftime('%d %b %Y') }}">
                         <span class="slot-tag tag-vacant">✓ Vacant</span>
-                        <div class="slot-sub">{{ day.available_beds }} bed{{ 's' if day.available_beds > 1 }} free</div>
+                        <div class="slot-sub">{{ day.available_beds }} occupancy free</div>
                       </div>
                     {% elif day.status == 'booked' %}
                       {% for gst in day.guests %}
@@ -566,7 +567,7 @@
                       {% endfor %}
                       {% if day.available_beds > 0 %}
                         <div class="slot-tile vacant" style="margin-top:3px;opacity:0.85">
-                          <span class="slot-tag tag-vacant" style="font-size:9px">+{{ day.available_beds }} bed free</span>
+                          <span class="slot-tag tag-vacant" style="font-size:9px">+{{ day.available_beds }} occupancy free</span>
                         </div>
                       {% endif %}
                     {% else %}
@@ -863,6 +864,14 @@
       </table>
     </div>
   </section>
+
+  <!-- Awaiting Admin Head Approval Section -->
+  {% if pending_ah %}
+  <section style="margin-top:18px">
+    <h2 style="margin-bottom:10px;font-size:16px;color:#b45309;">⏳ Awaiting Admin Head approval ({{ pending_ah|length }})</h2>
+    {{ request_table(pending_ah, 'No requests awaiting Admin Head approval.') }}
+  </section>
+  {% endif %}
 
   <!-- Arranged & Upcoming Section -->
   <section style="margin-top:18px">

@@ -10,6 +10,7 @@ from core.models import Employee
 OPEN_ENDPOINTS = {
     "auth.login", "auth.send_otp", "auth.verify_otp", "auth.password_login",
     "main.email_approval_action", "main.api_approval_decide",
+    "guest_house.arrangement_email_action",
     "static", "favicon",
     "site_sync.push_employees",  # checks its own per-site key
 }
