@@ -56,7 +56,7 @@ def send_otp():
     expires = int(time.time()) + current_app.config["OTP_TTL_SECONDS"]
     session.update(otp_emp=emp.employee_id, otp_exp=expires, otp_mac=_otp_mac(emp.employee_id, code, expires), otp_tries=0)
 
-    sent = send_mail([emp.email], "Your Docket sign-in code", f"Your one-time code is {code}. It expires in 5 minutes.")
+    sent = send_mail([emp.email], "Your One Nest sign-in code", f"Your one-time code is {code}. It expires in 5 minutes.")
     masked = emp.email[:3] + "***@" + emp.email.split("@")[-1]
     if sent:
         flash(f"Code sent to {masked}.", "success")

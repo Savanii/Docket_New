@@ -44,7 +44,7 @@ def submit(client, guests=5, start=3, end=5, **extra):
         for k, v in {"g_name": f"Guest {i + 1}", "g_gender": "Male", "g_mobile": "9876543210", "g_email": "",
                      "g_org": "", "g_designation": "Auditor", "g_arrival": dt(start), "g_departure": dt(end)}.items():
             rows[k].append(v)
-    return client.post("/apps/guest_house/requests/new", data={**data, **rows})
+    return client.post("/apps/guest_house/requests/new", data={**rows, **data})
 
 
 def decide(client, req_id, action="approve", remarks=""):
@@ -87,14 +87,18 @@ def test_full_flow(app):
     req = latest()
     assert req.status == "approved"
 
-    # Desk: 5 guests in 102(2) 102 103(2) 103 101(1). 3 people in a 2-bed room is refused.
+    # Desk: 5 guests in 102(2) 102 103(2) 103 101(1). 3 people in a 2-occupancy room is refused.
     desk = as_user(c, "1004")
     bad = arrange_form(req, [room["102"]] * 3 + [room["103"], room["101"]])
-    assert "bed(s)" in desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=bad).get_data(as_text=True)
+    assert "occupancy" in desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=bad).get_data(as_text=True)
     trip = {"t_type": "Pickup", "t_pickup": "Station", "t_drop": "GH", "t_start": dt(3, 8), "t_end": dt(3, 11),
             "t_source": "company", "t_vehicle": str(innova.id)}
     good = arrange_form(req, [room["102"], room["102"], room["103"], room["103"], room["101"]], [trip])
     desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=good)
+    req = latest()
+    assert req.status == "arranged_pending"
+    # Admin Head approves arrangement
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve"})
     req = latest()
     assert req.status == "arranged" and req.trips[0].driver_name == "Suresh"
 
@@ -113,6 +117,9 @@ def test_full_flow(app):
              "t_hired_no": "mh08zz0001", "t_cost": "1800"}
     desk.post(f"/apps/guest_house/requests/{req2.id}/arrange", data=arrange_form(req2, [room["104"]], [hired]))
     req2 = latest()
+    assert req2.status == "arranged_pending"
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req2.id}/arrangement-decide", data={"action": "approve"})
+    req2 = latest()
     assert req2.status == "arranged" and req2.trips[0].hired_vehicle_no == "MH08ZZ0001"
 
     # Applicant cancels request 1 -> room 102 frees up for request 2
@@ -120,6 +127,7 @@ def test_full_flow(app):
     assert db.session.get(GuestRequest, req.id).status == "cancelled"
     desk = as_user(c, "1004")
     desk.post(f"/apps/guest_house/requests/{req2.id}/arrange", data=arrange_form(req2, [room["102"]], [hired]))
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req2.id}/arrangement-decide", data={"action": "approve"})
     assert latest().guests[0].room.room_no == "102"
 
     # Check-in / check-out completes the request
@@ -444,6 +452,203 @@ def test_employee_sync_company_mapping(app):
     assert "Default Worker" in names_d
     assert "Jaigad Worker" not in names_d
     assert "Mapped Worker" not in names_d
+
+
+def test_arrangement_admin_head_approval_flow(app, monkeypatch):
+    app.config["SMTP_SERVER"] = ""
+    sent_emails = []
+
+    def fake_send_mail(to, subject, body, cc=None, html_body=None):
+        sent_emails.append({"to": to, "subject": subject, "body": body, "cc": cc, "html_body": html_body})
+        return True
+
+    monkeypatch.setattr("core.mail.send_mail", fake_send_mail)
+    monkeypatch.setattr("core.notify.send_mail", fake_send_mail)
+    monkeypatch.setattr("modules.guest_house.views.send_mail", fake_send_mail)
+
+    c = app.test_client()
+    # 1. Requester raises for 1 guest with a guest email
+    submit(as_user(c, "1007"), guests=1, start=3, end=5, need_vehicle="0", need_food="0", g_email=["vip.guest@example.com"])
+    req = latest()
+    assert req.status == "pending"
+
+    # Approvals: reporting manager -> HOD -> Admin Head
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+
+    req = latest()
+    assert req.status == "approved"
+
+    # 2. Desk arranges room 101 and finalizes
+    room_101 = Room.query.filter_by(room_no="101").first()
+    desk = as_user(c, "1004")
+    desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arrange_form(req, [room_101]))
+
+    req = latest()
+    # Arrangement must be in arranged_pending, waiting for Admin Head!
+    assert req.status == "arranged_pending"
+
+    # Admin Head notification exists
+    ah_notif = Notification.query.filter_by(employee_id="1003", app_code="guest_house", ref_id=req.id, kind="action", read_at=None).order_by(Notification.id.desc()).first()
+    assert ah_notif is not None
+    assert "Arrangement Approval Needed" in ah_notif.title
+
+    # 3. Test Admin Head Rejection / Return to desk
+    ah = as_user(c, "1003")
+    ah.post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "reject", "remarks": "Please allocate a bigger room"})
+    req = latest()
+    assert req.status == "approved"
+
+    # 4. Desk updates arrangement and finalizes again
+    room_102 = Room.query.filter_by(room_no="102").first()
+    desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arrange_form(req, [room_102]))
+    req = latest()
+    assert req.status == "arranged_pending"
+
+    # Clear sent emails list before final approval
+    sent_emails.clear()
+
+    # 5. Admin Head approves arrangement
+    ah.post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve", "remarks": "Approved"})
+    req = latest()
+    assert req.status == "arranged"
+    assert req.arrangement_approved_by_id == "1003"
+    assert req.arrangement_approved_at is not None
+
+    # 6. Verify arrangement confirmation email was sent to Requester, Admin Department, and Guest
+    # Requester
+    all_recipients = []
+    for m in sent_emails:
+        recips = m["to"] if isinstance(m["to"], list) else [m["to"]]
+        for r in recips:
+            all_recipients.append(r.email if hasattr(r, "email") else str(r))
+        if m.get("cc"):
+            for c_emp in m["cc"]:
+                all_recipients.append(c_emp.email if hasattr(c_emp, "email") else str(c_emp))
+
+    # Check requester received email
+    req_emp = db.session.get(Employee, "1007")
+    assert req_emp.email in all_recipients
+
+    # Check guest received email (using guest email from request)
+    assert "vip.guest@example.com" in all_recipients
+
+    # Check admin department received email (desk users e.g. 1004)
+    desk_emp = db.session.get(Employee, "1004")
+    assert desk_emp.email in all_recipients
+
+
+def test_arrangement_email_action_token(app, monkeypatch):
+    app.config["SMTP_SERVER"] = ""
+    from modules.guest_house.views import make_arrangement_action_token
+    c = app.test_client()
+
+    submit(as_user(c, "1007"), guests=1, start=3, end=5, need_vehicle="0", need_food="0", g_email=["guest2@example.com"])
+    req = latest()
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+
+    room_101 = Room.query.filter_by(room_no="101").first()
+    desk = as_user(c, "1004")
+    desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arrange_form(req, [room_101]))
+    req = latest()
+    assert req.status == "arranged_pending"
+
+    # Make token for Admin Head
+    token = make_arrangement_action_token(req.id, "1003", "approve")
+
+    # Unauthenticated client hits the email-action URL
+    anon = app.test_client()
+    get_res = anon.get(f"/apps/guest_house/arrangement-action/{token}")
+    assert get_res.status_code == 200
+    assert "Approve Arrangement" in get_res.get_data(as_text=True)
+
+    # Post decision via email token
+    post_res = anon.post(f"/apps/guest_house/arrangement-action/{token}", data={"_csrf": "t", "remarks": "Approved via email"})
+    assert post_res.status_code == 200
+    assert "Arrangement Approved" in post_res.get_data(as_text=True)
+
+    req = latest()
+    assert req.status == "arranged"
+    assert req.arrangement_approved_by_id == "1003"
+
+
+def test_two_way_ticket_open_return_workflow(app):
+    import json
+    c = app.test_client()
+    user = as_user(c, "1007")
+
+    # 1. Requester raises Two-way ticket without return details (return is open / decided later)
+    ticket_data = {
+        "trip_type": "two_way",
+        "mode": "Flight",
+        "from": "Mumbai - Chhatrapati Shivaji Maharaj International Airport (BOM)",
+        "to": "Goa - Dabolim Airport (GOI)",
+        "travel_date": "2026-12-01",
+        "travel_pref": "Morning flight",
+        "return_from": "",
+        "return_to": "",
+        "return_date": "",
+        "return_pref": "",
+        "remarks": "Conference visit"
+    }
+    ticket_note = f"Travel Mode: Flight\nJourney Type: Two way (Round trip)\nOnward Journey: Mumbai -> Goa on 2026-12-01 (Morning flight)\nReturn Journey: Open / To be decided later\n<!--TICKET_DATA:{json.dumps(ticket_data)}-->\n<!--TRAVEL_MODE:Flight-->"
+
+    res = submit(user, guests=1, start=3, end=5, need_vehicle="0", need_ticket="1", travel_mode="Flight", ticket_note=ticket_note)
+    assert res.status_code == 302
+    req = latest()
+    assert req.need_ticket is True
+    assert req.is_two_way_ticket is True
+    assert "Return: Open" in req.clean_ticket_note
+
+    # Approvals: reporting manager -> HOD -> Admin Head
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+
+    req = latest()
+    assert req.status == "approved"
+
+    # 2. Desk arranges rooms and onward ticket, leaving return ticket open
+    room_101 = Room.query.filter_by(room_no="101").first()
+    desk = as_user(c, "1004")
+    arr_data = arrange_form(req, [room_101])
+    arr_data.update({
+        "onward_ticket_arrangement": "Flight 6E-204, PNR: ABC123, Dep 08:30",
+        "return_ticket_arrangement": "",  # Open!
+        "ticket_ret_from": "",
+        "ticket_ret_to": "",
+        "ticket_ret_date": "",
+    })
+    res_arrange = desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arr_data)
+    assert res_arrange.status_code == 302
+    req = latest()
+    assert req.status == "arranged_pending"
+    assert "Open (Pending return booking)" in req.ticket_arrangement
+    assert req.ticket_arr_data.get("return_status") == "open"
+    assert "Flight 6E-204" in req.clean_ticket_arrangement
+
+    # 3. Admin Head approves arrangement
+    ah = as_user(c, "1003")
+    ah.post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve", "remarks": "Approved onward"})
+    req = latest()
+    assert req.status == "arranged"
+
+    # 4. Later, Desk updates the return ticket details
+    arr_data_update = arrange_form(req, [room_101])
+    arr_data_update.update({
+        "onward_ticket_arrangement": "Flight 6E-204, PNR: ABC123, Dep 08:30",
+        "return_ticket_arrangement": "Flight 6E-509, PNR: XYZ789, Dep 19:15",
+        "ticket_ret_from": "Goa - Dabolim Airport (GOI)",
+        "ticket_ret_to": "Mumbai - Chhatrapati Shivaji Maharaj International Airport (BOM)",
+        "ticket_ret_date": "2026-12-05",
+    })
+    res_update = desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arr_data_update)
+    assert res_update.status_code == 302
+    req = latest()
+    assert req.ticket_arr_data.get("return_status") == "arranged"
+    assert "Flight 6E-509" in req.clean_ticket_arrangement
+
+
 
 
 

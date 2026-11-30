@@ -9,7 +9,10 @@ APP = AppDef(
     description="Guest requisition: stay, hotel, vehicle, food and tickets for visitors.",
     blueprint=bp,
     home_endpoint="guest_house.index",
-    permissions={"desk": "Admin desk - allocate rooms, hotels, vehicles, food & tickets; check guests in/out"},
+    permissions={
+        "desk": "Admin desk - allocate rooms, hotels, vehicles, food & tickets; check guests in/out",
+        "adminhead": "Admin Head - approve arrangements before confirmation",
+    },
     settings={
         "request_prefix": {"label": "Request number prefix", "type": "text", "default": "GR"},
         "max_guests": {"label": "Max guests per request", "type": "int", "default": 25},

@@ -36,7 +36,7 @@
       <div class="rooms">
       {% for room, guests in rooms %}
         <div class="room {{ 'busy' if guests else ('off' if not room.is_active else 'free') }}">
-          <b>{{ room.room_no }}</b><span class="muted">{{ room.room_type }} · {{ room.capacity }} bed{{ 's' if room.capacity != 1 }}</span>
+          <b>{{ room.room_no }}</b><span class="muted">{{ room.room_type }} · Occupancy: {{ room.capacity }}</span>
           {% for gst in guests %}<div><a href="{{ url_for('guest_house.request_view', req_id=gst.request_id) }}">{{ gst.name }}</a>
             <span class="muted">→ {{ gst.departure.strftime('%d %b') }}</span></div>{% endfor %}
           {% if not room.is_active and not guests %}<div>{{ room.remarks or 'under maintenance' }}</div>{% endif %}

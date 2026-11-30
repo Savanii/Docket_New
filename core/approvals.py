@@ -126,14 +126,14 @@ def send_approval_request_email(task, record, earlier_info=""):
             f"Requirements: {req_str}\n\n"
             f"To APPROVE directly from this email:\n{approve_url}\n\n"
             f"To REJECT directly from this email:\n{reject_url}\n\n"
-            f"Or view details in Docket:\n{view_url}\n\n"
-            f"Best regards,\nDocket Administration"
+            f"Or view details in One Nest:\n{view_url}\n\n"
+            f"Best regards,\nOne Nest Administration"
         )
 
         html_body = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
           <div style="background: #0284c7; padding: 20px 24px; color: #ffffff;">
-            <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.9;">Docket Approval Workflow</div>
+            <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.9;">One Nest Approval Workflow</div>
             <h1 style="margin: 6px 0 0; font-size: 20px; font-weight: 700; color: #ffffff;">Approval Needed: {req_no}</h1>
           </div>
           <div style="padding: 24px;">
@@ -165,17 +165,17 @@ def send_approval_request_email(task, record, earlier_info=""):
             
             <div style="text-align: center; margin-top: 14px;">
               <a href="{view_url}" style="font-size: 13px; color: #0284c7; text-decoration: none; font-weight: 500;">
-                Review full details in Docket →
+                Review full details in One Nest →
               </a>
             </div>
           </div>
           <div style="background: #f8fafc; padding: 14px 24px; font-size: 11.5px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0;">
-            This email was sent by Docket. Clicking Approve or Reject will take you to a secure one-click confirmation screen.
+            This email was sent by One Nest. Clicking Approve or Reject will take you to a secure one-click confirmation screen.
           </div>
         </div>
         """
 
-        send_mail([person], f"[Docket] Approval needed: {record.approval_title}", plain_text, html_body=html_body)
+        send_mail([person], f"[One Nest] Approval needed: {record.approval_title}", plain_text, html_body=html_body)
 
 
 def route(app_code, applicant):

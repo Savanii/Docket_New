@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arrangement Approval · One Nest</title>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
+  <style>
+    body { background: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    .action-header { background: #0284c7; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; }
+    .action-brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 700; font-size: 18px; }
+    .action-container { max-width: 750px; margin: 32px auto; padding: 0 16px; flex: 1; width: 100%; box-sizing: border-box; }
+    .summary-table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 16px 0; }
+    .summary-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .summary-table td:first-child { font-weight: 600; color: #64748b; width: 32%; background: #f8fafc; }
+    .summary-table td:last-child { color: #0f172a; }
+  </style>
+</head>
+<body>
+  <header class="action-header">
+    <a href="{{ url_for('main.home') }}" class="action-brand">
+      <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="28" height="28">
+      <span>One Nest</span>
+    </a>
+    {% if current_user %}
+      <span style="color:#e0f2fe;font-size:12.5px;">{{ current_user.name }}</span>
+    {% endif %}
+  </header>
+
+  <main class="action-container">
+    {% if error %}
+      <div class="card" style="text-align:center;padding:36px 24px;">
+        <div style="font-size:42px;margin-bottom:12px;">⚠️</div>
+        <h2 style="color:#b91c1c;margin-bottom:8px;">Unable to Process Request</h2>
+        <p style="color:#475569;font-size:14.5px;margin-bottom:20px;">{{ error }}</p>
+        <a href="{{ url_for('main.home') }}" class="btn btn-primary">Go to One Nest Home</a>
+      </div>
+
+    {% elif success %}
+      <div class="card" style="text-align:center;padding:36px 24px;">
+        {% if outcome == 'approved' %}
+          <div style="font-size:48px;color:#16a34a;margin-bottom:10px;">✓</div>
+          <h2 style="color:#15803d;margin-bottom:8px;">Arrangement Approved</h2>
+          <p style="font-size:15px;color:#334155;margin-bottom:20px;">
+            The arrangement for requisition <b>{{ req.req_no }}</b> has been approved successfully.
+            Confirmation emails have been dispatched to the Requester, Admin Department, and Guests.
+          </p>
+        {% elif outcome == 'rejected' %}
+          <div style="font-size:48px;color:#dc2626;margin-bottom:10px;">✕</div>
+          <h2 style="color:#b91c1c;margin-bottom:8px;">Arrangement Returned to Desk</h2>
+          <p style="font-size:15px;color:#334155;margin-bottom:20px;">
+            The arrangement for requisition <b>{{ req.req_no }}</b> has been rejected / returned to the Administration Desk for revision.
+          </p>
+        {% endif %}
+
+        <div class="row" style="justify-content:center;gap:12px;">
+          <a href="{{ url_for('guest_house.request_view', req_id=req.id) }}" class="btn btn-primary">View Requisition in One Nest</a>
+          <a href="{{ url_for('main.home') }}" class="btn">Go to Home</a>
+        </div>
+      </div>
+
+    {% elif already_decided %}
+      <div class="card" style="padding:28px 24px;">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+          <span class="badge b-{{ req.status }}" style="font-size:13px;padding:4px 10px;">
+            {{ req.status|title }}
+          </span>
+          <h2 style="margin:0;">{{ req.req_no }}</h2>
+        </div>
+        <div class="flash flash-info" style="margin-bottom:18px;">
+          ℹ️ This arrangement is no longer awaiting Admin Head decision (Current status: <b>{{ req.status_label }}</b>).
+          {% if req.arrangement_approved_by %}Approved by <b>{{ req.arrangement_approved_by.name }}</b> on {{ req.arrangement_approved_at.strftime('%d %b %Y at %H:%M') if req.arrangement_approved_at else '' }}.{% endif %}
+        </div>
+        <div class="row" style="margin-top:20px;">
+          <a href="{{ url_for('guest_house.request_view', req_id=req.id) }}" class="btn btn-primary">Open in One Nest</a>
+        </div>
+      </div>
+
+    {% elif pending %}
+      <div class="card" style="padding:24px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h2 style="margin:0 0 4px 0;display:flex;align-items:center;gap:8px;">
+              {% if action == 'approve' %}
+                <span style="color:#16a34a;">✓</span> Approve Arrangement
+              {% else %}
+                <span style="color:#dc2626;">✗</span> Reject / Return Arrangement
+              {% endif %}
+            </h2>
+            <div class="muted small">{{ req.req_no }} · Admin Head Decision</div>
+          </div>
+          <span class="badge" style="background:#fef3c7;color:#92400e;font-size:12px;padding:4px 9px;">Awaiting Admin Head</span>
+        </div>
+
+        <p style="font-size:14px;color:#334155;margin:0 0 16px;">
+          You are confirming your decision as <b>{{ actor.name }}</b> for the arrangement submitted by
+          <b>{{ req.arranged_by.name if req.arranged_by else 'Admin Desk' }}</b> (Version {{ req.arrangement_version or 1 }}).
+        </p>
+
+        <table class="summary-table">
+          <tr>
+            <td>Requisition:</td>
+            <td><b>{{ req.req_no }}</b></td>
+          </tr>
+          <tr>
+            <td>Applicant:</td>
+            <td>{{ req.applicant.name }} ({{ req.department or '-' }})</td>
+          </tr>
+          <tr>
+            <td>Visit Purpose:</td>
+            <td>{{ req.visit_type }}{% if req.purpose %} - {{ req.purpose }}{% endif %}</td>
+          </tr>
+          <tr>
+            <td>Guests:</td>
+            <td>{{ req.guests|length }} guest(s)</td>
+          </tr>
+          <tr>
+            <td>Dates:</td>
+            <td>{{ req.first_arrival.strftime('%d %b %Y %H:%M') if req.first_arrival else '-' }} to {{ req.last_departure.strftime('%d %b %Y %H:%M') if req.last_departure else '-' }}</td>
+          </tr>
+          <tr>
+            <td>Accommodation:</td>
+            <td>{{ req.accommodation_summary or 'None' }}</td>
+          </tr>
+          {% if req.food_arrangement %}
+          <tr>
+            <td>Food Arrangement:</td>
+            <td>{{ req.food_arrangement }}</td>
+          </tr>
+          {% endif %}
+          {% if req.ticket_arrangement %}
+          <tr>
+            <td>Ticket Arrangement:</td>
+            <td>{{ req.ticket_arrangement }}</td>
+          </tr>
+          {% endif %}
+          {% if req.trips %}
+          <tr>
+            <td>Vehicle Trips:</td>
+            <td>{{ req.trips|length }} trip(s) arranged</td>
+          </tr>
+          {% endif %}
+          {% if req.desk_remarks %}
+          <tr>
+            <td>Desk Remarks:</td>
+            <td>{{ req.desk_remarks }}</td>
+          </tr>
+          {% endif %}
+        </table>
+
+        <form method="post">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <div class="field" style="margin: 16px 0;">
+            <label for="remarks" style="font-weight:600;font-size:13px;display:block;margin-bottom:6px;">
+              Decision Remarks {% if action == 'reject' %}<span style="color:#dc2626;">* (please explain revision needed)</span>{% else %}(optional){% endif %}
+            </label>
+            <textarea id="remarks" name="remarks" rows="3" class="input" style="width:100%;box-sizing:border-box;font-family:inherit;font-size:13.5px;" placeholder="{{ 'State why the arrangement is being returned to the desk...' if action == 'reject' else 'Any note for the record...' }}" {% if action == 'reject' %}required{% endif %}></textarea>
+          </div>
+
+          <div class="row" style="gap:12px;margin-top:20px;">
+            {% if action == 'approve' %}
+              <button type="submit" class="btn btn-primary" style="background:#16a34a;border-color:#15803d;padding:10px 24px;font-size:14.5px;font-weight:600;">
+                ✓ Confirm Approval &amp; Send Notifications
+              </button>
+            {% else %}
+              <button type="submit" class="btn btn-bad" style="padding:10px 24px;font-size:14.5px;font-weight:600;">
+                ✗ Confirm Rejection &amp; Return to Desk
+              </button>
+            {% endif %}
+            <a href="{{ url_for('guest_house.request_view', req_id=req.id) }}" class="btn">View Full Details</a>
+          </div>
+        </form>
+      </div>
+    {% endif %}
+  </main>
+</body>
+</html>

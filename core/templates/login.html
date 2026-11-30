@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Docket</title>
+  <title>Sign in · One Nest</title>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
@@ -10,7 +10,7 @@
 <body>
 <div class="login">
   <div class="login-card">
-    <div class="brand"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="48" height="48"><div><h1>Docket</h1></div></div>
+    <div class="brand"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="48" height="48"><div><h1>One Nest</h1></div></div>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}<div class="flash flash-{{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}

@@ -7,14 +7,16 @@ from datetime import date, datetime, timedelta
 
 from pathlib import Path
 from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from core import approvals
 from core.access import can, holders
+from core.approvals import ApprovalError
 from core.db import db
 from core.mail import send_mail
-from core.models import Activity, ApprovalTask, Notification, log_activity
+from core.models import Activity, ApprovalNode, ApprovalTask, Employee, Notification, log_activity
 from core.notify import mark_read, notify
 from core.registry import get_setting
 from core.security import permission_required
@@ -94,10 +96,40 @@ def user_requests(emp):
     return GuestRequest.query.filter_by(applicant_id=emp.employee_id).order_by(GuestRequest.updated_at.desc()).all()
 
 
+def _get_admin_heads(req):
+    """Find active Admin Head(s) for the request's site."""
+    people = []
+    nodes_q = ApprovalNode.query.filter_by(app_code=CODE)
+    if req.site_id:
+        nodes = nodes_q.filter(ApprovalNode.site_id == req.site_id).all()
+        if not nodes:
+            nodes = nodes_q.filter(ApprovalNode.site_id.is_(None)).all()
+    else:
+        nodes = nodes_q.all()
+    for n in nodes:
+        if "admin head" in n.label.lower():
+            people.extend([m for m in n.members if m.is_active])
+    if not people:
+        people.extend(holders(CODE, "adminhead"))
+    if not people:
+        people.extend(holders(CODE, "admin"))
+    seen = set()
+    result = []
+    for p in people:
+        if p.employee_id not in seen:
+            seen.add(p.employee_id)
+            result.append(p)
+    return result
+
+
 def badge(emp):
     n = len(approvals.pending_for(emp, CODE))
     if can(emp, CODE, "desk"):
         n += GuestRequest.query.filter_by(status="approved").count()
+    pending_ah_reqs = GuestRequest.query.filter_by(status="arranged_pending").all()
+    for r in pending_ah_reqs:
+        if emp in _get_admin_heads(r) or can(emp, CODE, "admin") or emp.is_superadmin:
+            n += 1
     return n
 
 
@@ -129,7 +161,9 @@ def _link(req):
 
 def _can_view(req):
     u = g.user
-    if req.applicant_id == u.employee_id or any(can(u, CODE, p) for p in ("desk", "reports", "admin")):
+    if req.applicant_id == u.employee_id or any(can(u, CODE, p) for p in ("desk", "reports", "admin")) or u.is_superadmin:
+        return True
+    if u in _get_admin_heads(req):
         return True
     return ApprovalTask.query.filter(ApprovalTask.app_code == CODE, ApprovalTask.ref_id == req.id,
                                      ApprovalTask.candidates.contains(f",{u.employee_id},", autoescape=True)).count() > 0
@@ -214,7 +248,7 @@ def on_approval(ref_id, outcome, actor, remarks):
             f"Applicant: {req.applicant.name} ({req.department or '-'})\n"
             f"First Arrival: {first_arr_appr}\n"
             f"Guests: {len(req.guests)}\n\n"
-            f"Please proceed with the arrangements in Docket.\n\n"
+            f"Please proceed with the arrangements in One Nest.\n\n"
             f"Best regards,\nAdmin"
         )
         desk_html = (
@@ -245,7 +279,7 @@ def on_approval(ref_id, outcome, actor, remarks):
             f'</tr>'
             f'</tbody>'
             f'</table>'
-            f'<p style="margin: 14px 0;">Please proceed with the arrangements in Docket.</p>'
+            f'<p style="margin: 14px 0;">Please proceed with the arrangements in One Nest.</p>'
             f'<p style="margin: 16px 0 0 0;">Best regards,<br>Admin</p>'
             f'</div>'
         )
@@ -661,10 +695,14 @@ def request_view(req_id):
     if not (task and approvals.can_act(task, g.user)):  # keep "approval needed" unread until acted on
         mark_read(g.user, CODE, req.id)
         db.session.commit()
+    admin_heads = _get_admin_heads(req)
+    is_admin_head = (g.user in admin_heads) or can(g.user, CODE, "admin") or getattr(g.user, "is_superadmin", False)
+    is_admin = can(g.user, CODE, "admin") or getattr(g.user, "is_superadmin", False)
     return render_template(
         "guest_house/request_view.html", req=req, task=task, timeline=approvals.timeline(CODE, req.id),
         can_decide=bool(task and approvals.can_act(task, g.user)), activity=activity,
-        is_desk=can(g.user, CODE, "desk"), can_cancel=_can_cancel(req), stay_types=STAY_TYPES,
+        is_desk=can(g.user, CODE, "desk"), is_admin_head=is_admin_head, is_admin=is_admin,
+        can_cancel=_can_cancel(req), stay_types=STAY_TYPES,
         expenses_by=get_expenses_by())
 
 
@@ -715,7 +753,7 @@ def decide(req_id):
 
 
 def _can_cancel(req):
-    if req.status not in ("pending", "returned", "approved", "arranged") or req.anyone_checked_in:
+    if req.status not in ("pending", "returned", "approved", "arranged_pending", "arranged") or req.anyone_checked_in:
         return False
     return req.applicant_id == g.user.employee_id or can(g.user, CODE, "desk") or can(g.user, CODE, "admin") or getattr(g.user, "is_superadmin", False)
 
@@ -792,11 +830,12 @@ def desk():
 
     window_start = datetime.combine(start_date, datetime.min.time())
     window_end = datetime.combine(dates[-1] + timedelta(days=1), datetime.min.time())
-    booking_statuses = ("approved", "arranged", "completed")
+    booking_statuses = ("approved", "arranged_pending", "arranged", "completed")
 
     # 1. Actionable queues
     site_id = g.get("site_id")
     q_to_arrange = GuestRequest.query.filter_by(status="approved")
+    q_pending_ah = GuestRequest.query.filter_by(status="arranged_pending")
     q_arranged = GuestRequest.query.filter_by(status="arranged")
     q_in_house = Guest.query.join(GuestRequest).filter(
         GuestRequest.status.in_(("arranged", "completed")),
@@ -810,6 +849,7 @@ def desk():
 
     if site_id:
         q_to_arrange = q_to_arrange.filter(GuestRequest.site_id == site_id)
+        q_pending_ah = q_pending_ah.filter(GuestRequest.site_id == site_id)
         q_arranged = q_arranged.filter(GuestRequest.site_id == site_id)
         q_in_house = q_in_house.filter(GuestRequest.site_id == site_id)
         q_awaiting = q_awaiting.filter(GuestRequest.site_id == site_id)
@@ -818,6 +858,7 @@ def desk():
         q_vehicles = q_vehicles.filter((Vehicle.site_id == site_id) | (Vehicle.site_id.is_(None)))
 
     to_arrange = q_to_arrange.order_by(GuestRequest.decided_at).all()
+    pending_ah = q_pending_ah.order_by(GuestRequest.arranged_at.desc()).all()
     arranged = q_arranged.all()
     arranged.sort(key=lambda r: r.first_arrival or datetime.max)
     in_house = q_in_house.all()
@@ -969,12 +1010,14 @@ def desk():
         "vehicles_booked": today_vehicles_booked,
         "vehicles_free": today_vehicles_free,
         "in_house_count": len(in_house),
-        "to_arrange_count": len(to_arrange)
+        "to_arrange_count": len(to_arrange),
+        "pending_ah_count": len(pending_ah)
     }
 
     return render_template(
         "guest_house/desk.html",
         to_arrange=to_arrange,
+        pending_ah=pending_ah,
         arranged=arranged,
         in_house=in_house,
         awaiting_approval=awaiting_approval,
@@ -1126,6 +1169,139 @@ def _build_arrangement_email_context(req):
     }
 
 
+def make_arrangement_action_token(req_id, emp_id, action):
+    secret = current_app.config.get("SECRET_KEY", "onenest-secret-approval")
+    s = URLSafeTimedSerializer(secret, salt="onenest-arrangement-approval")
+    return s.dumps({"req_id": req_id, "emp_id": emp_id, "action": action})
+
+
+def verify_arrangement_action_token(token, max_age=86400 * 14):
+    secret = current_app.config.get("SECRET_KEY", "onenest-secret-approval")
+    s = URLSafeTimedSerializer(secret, salt="onenest-arrangement-approval")
+    try:
+        data = s.loads(token, max_age=max_age)
+    except SignatureExpired:
+        raise ApprovalError("This approval link has expired.")
+    except BadSignature:
+        raise ApprovalError("Invalid or corrupted approval link.")
+    req = db.session.get(GuestRequest, data.get("req_id"))
+    if not req:
+        raise ApprovalError("Guest requisition no longer exists.")
+    actor = db.session.get(Employee, data.get("emp_id"))
+    if not actor:
+        raise ApprovalError("Approver employee account not found.")
+    return req, actor, data.get("action")
+
+
+def _send_arrangement_approval_request(req):
+    admin_heads = _get_admin_heads(req)
+    if not admin_heads:
+        admin_heads = holders(CODE, "admin") or ([g.user] if g.user else [])
+
+    base_url = ""
+    from flask import has_request_context
+    if has_request_context():
+        base_url = request.host_url.rstrip("/")
+    else:
+        base_url = (current_app.config.get("BASE_URL") or "http://localhost:5050").rstrip("/")
+
+    view_url = f"{base_url}{_link(req)}"
+    mail_ctx = _build_arrangement_email_context(req)
+
+    for person in admin_heads:
+        db.session.add(Notification(
+            employee_id=person.employee_id,
+            app_code=CODE,
+            ref_id=req.id,
+            kind="action",
+            title=f"Arrangement Approval Needed: {req.req_no}",
+            body=f"Arrangement for {req.req_no} ({len(req.guests)} guest{'s' if len(req.guests) != 1 else ''}) is pending your approval as Admin Head.",
+            url=_link(req),
+        ))
+
+        if not person.email:
+            continue
+
+        token_approve = make_arrangement_action_token(req.id, person.employee_id, "approve")
+        token_reject = make_arrangement_action_token(req.id, person.employee_id, "reject")
+        approve_url = f"{base_url}/apps/{CODE}/arrangement-action/{token_approve}"
+        reject_url = f"{base_url}/apps/{CODE}/arrangement-action/{token_reject}"
+
+        ctx = dict(mail_ctx)
+        ctx.update({
+            "approver": person,
+            "approve_url": approve_url,
+            "reject_url": reject_url,
+            "view_url": view_url,
+        })
+        html_body = render_template("guest_house/arrangement_approval_mail.html", **ctx)
+        plain_text = (
+            f"Dear {person.name},\n\n"
+            f"Arrangement for guest requisition {req.req_no} has been prepared by the Administration Desk and is pending your approval as Admin Head.\n\n"
+            f"Applicant: {req.applicant.name} ({req.department or '-'})\n"
+            f"Visit: {req.visit_type}{(' - ' + req.purpose) if req.purpose else ''}\n"
+            f"Guests: {len(req.guests)}\n\n"
+            f"To APPROVE directly from this email:\n{approve_url}\n\n"
+            f"To REJECT / RETURN directly from this email:\n{reject_url}\n\n"
+            f"Or review full details in One Nest:\n{view_url}\n\n"
+            f"Best regards,\nOne Nest Administration"
+        )
+        send_mail([person.email], f"[One Nest] Arrangement Approval Needed: {req.req_no}", plain_text, html_body=html_body)
+
+
+def _execute_arrangement_approval(req, actor, remarks=""):
+    req.status = "arranged"
+    req.arrangement_approved_by_id = actor.employee_id
+    req.arrangement_approved_at = datetime.now()
+    log_activity(CODE, req.id, actor, f"Arrangement approved by Admin Head", remarks)
+
+    Notification.query.filter_by(app_code=CODE, ref_id=req.id, kind="action", read_at=None).update({"read_at": datetime.now()})
+
+    ver = req.arrangement_version or 1
+    subject_title = f"{req.req_no}: arrangements confirmed (v{ver})"
+    mail_ctx = _build_arrangement_email_context(req)
+    html_details = render_template("guest_house/arrangement_mail.html", **mail_ctx)
+    details = render_template("guest_house/arrangement_mail.txt", req=req)
+
+    # 1. Send to Requester (and CC hierarchy)
+    hierarchy = get_applicant_hierarchy(req)
+    notify([req.applicant], CODE, req.id, subject_title, _link(req), details,
+           cc_people=hierarchy, include_link_in_email=False, html_body=html_details)
+
+    # 2. Send to Admin Department (_desk())
+    admin_dept = [e for e in _desk() if e.employee_id != req.applicant_id]
+    if admin_dept:
+        notify(admin_dept, CODE, req.id, subject_title, _link(req), details,
+               include_link_in_email=False, html_body=html_details)
+
+    # 3. Send to Guest(s) using their email from the request
+    guest_emails = [x.email.strip() for x in req.guests if x.email and '@' in x.email and '.' in x.email.split('@')[-1]]
+    if guest_emails:
+        unique_guest_emails = list(dict.fromkeys(guest_emails))
+        send_mail(unique_guest_emails, subject_title, details, html_body=html_details)
+
+    db.session.commit()
+
+
+def _execute_arrangement_rejection(req, actor, remarks=""):
+    req.status = "approved"  # returned to desk
+    log_activity(CODE, req.id, actor, f"Arrangement rejected/returned by Admin Head", remarks)
+
+    Notification.query.filter_by(app_code=CODE, ref_id=req.id, kind="action", read_at=None).update({"read_at": datetime.now()})
+
+    desk_body = (
+        f"Dear Administration Desk,\n\n"
+        f"The arrangement for guest requisition {req.req_no} has been rejected / returned by Admin Head {actor.name}.\n\n"
+        + (f"Remarks: {remarks}\n\n" if remarks else "")
+        + f"Please review and revise the arrangements in One Nest.\n\n"
+        f"Best regards,\nAdmin"
+    )
+    notify(_desk(), CODE, req.id, f"{req.req_no}: arrangement returned by Admin Head",
+           url_for("guest_house.arrange", req_id=req.id), desk_body, kind="action")
+
+    db.session.commit()
+
+
 @bp.route("/requests/<int:req_id>/arrange", methods=["GET", "POST"])
 @P("desk")
 def arrange(req_id):
@@ -1144,51 +1320,104 @@ def arrange(req_id):
             page = _arrange_page(req)
             db.session.rollback()
             return page
-        first_time = (req.status == "approved" and finalize) or (not req.arrangement_version)
-        if finalize or req.status == "arranged":
-            req.status = "arranged"
+        if finalize:
+            req.status = "arranged_pending"
             req.arranged_by_id, req.arranged_at = g.user.employee_id, datetime.now()
             req.arrangement_version = (req.arrangement_version or 0) + 1
-        ver = req.arrangement_version or 1
-        action_label = f"Arrangement confirmed (v{ver})" if first_time else f"Arrangement updated (v{ver})"
-        log_activity(CODE, req.id, g.user, action_label)
-        db.session.flush()
-        if req.status == "arranged":
-            # Check what was arranged:
-            has_gh = any(g.stay_type == "guest_house" for g in req.guests)
-            has_vehicle = bool(req.trips)
-            has_food = bool(req.food_arrangement and req.food_arrangement.strip())
-            # Rule: send email when vehicle, guest house, or food is arranged.
-            # In case of hotel only (no GH, vehicle, or food): do NOT send email.
-            should_send_mail = (has_gh or has_vehicle or has_food)
+            ver = req.arrangement_version or 1
+            action_label = f"Arrangement submitted for Admin Head approval (v{ver})"
+            log_activity(CODE, req.id, g.user, action_label)
+            db.session.flush()
 
-            subject_title = f"{req.req_no}: arrangements {'confirmed' if first_time else 'updated'}"
-            mail_ctx = _build_arrangement_email_context(req)
-            html_details = render_template("guest_house/arrangement_mail.html", **mail_ctx)
-            details = render_template("guest_house/arrangement_mail.txt", req=req)
+            _send_arrangement_approval_request(req)
+            db.session.commit()
 
-            if should_send_mail:
-                hierarchy = get_applicant_hierarchy(req)
-                notify([req.applicant], CODE, req.id, subject_title, _link(req), details, cc_people=hierarchy, include_link_in_email=False, html_body=html_details)
-                guest_emails = [x.email.strip() for x in req.guests if x.email and '@' in x.email and '.' in x.email.split('@')[-1]]
-                if guest_emails:
-                    send_mail(guest_emails, subject_title, details, html_body=html_details)
-            else:
-                # In case of hotel only: do NOT send email to anyone, create in-app notification only
-                notify([req.applicant], CODE, req.id, subject_title, _link(req), details, email=False)
-
-            # The desk's "arrangement needed" note is done.
-            Notification.query.filter_by(app_code=CODE, ref_id=req.id, kind="action", read_at=None) \
-                .filter(Notification.employee_id != req.applicant_id).update({"read_at": datetime.now()})
-        db.session.commit()
-        if finalize:
-            if should_send_mail:
-                flash(f"Arrangement {'confirmed' if first_time else 'updated'} (Version {ver}). Email sent to requester and CC'd to hierarchy.", "success")
-            else:
-                flash(f"Arrangement {'confirmed' if first_time else 'updated'} (Version {ver}). Hotel-only booking: in-app updated, no email sent.", "success")
+            admin_heads = _get_admin_heads(req)
+            ah_names = ", ".join([h.name for h in admin_heads]) if admin_heads else "Admin Head"
+            flash(f"Arrangement submitted for Admin Head approval (Version {ver}). Notification and approval email sent to Admin Head ({ah_names}).", "success")
+            return redirect(url_for("guest_house.request_view", req_id=req.id))
         else:
-            flash(f"Arrangement changes saved without sending email (Version {ver}).", "success")
+            ver = req.arrangement_version or 1
+            action_label = f"Arrangement draft saved (v{ver})"
+            log_activity(CODE, req.id, g.user, action_label)
+            db.session.commit()
+            flash(f"Arrangement changes saved without submitting for approval (Version {ver}).", "success")
+            return redirect(url_for("guest_house.request_view", req_id=req.id))
+    return _arrange_page(req)
+
+
+@bp.route("/arrangement-action/<token>", methods=["GET", "POST"])
+def arrangement_email_action(token):
+    from flask import session
+    try:
+        req, actor, action = verify_arrangement_action_token(token)
+    except ApprovalError as exc:
+        return render_template("guest_house/arrangement_email_action.html", error=str(exc)), 400
+
+    session["emp_id"] = actor.employee_id
+    if actor.site_id:
+        session["active_site_id"] = actor.site_id
+    g.user = actor
+
+    if req.status != "arranged_pending":
+        return render_template(
+            "guest_house/arrangement_email_action.html",
+            already_decided=True,
+            req=req,
+        )
+
+    if request.method == "POST":
+        remarks = request.form.get("remarks", "").strip()
+        if action == "approve":
+            _execute_arrangement_approval(req, actor, remarks)
+            return render_template(
+                "guest_house/arrangement_email_action.html",
+                success=True,
+                outcome="approved",
+                req=req,
+            )
+        elif action == "reject":
+            _execute_arrangement_rejection(req, actor, remarks)
+            return render_template(
+                "guest_house/arrangement_email_action.html",
+                success=True,
+                outcome="rejected",
+                req=req,
+            )
+
+    return render_template(
+        "guest_house/arrangement_email_action.html",
+        pending=True,
+        req=req,
+        actor=actor,
+        action=action,
+    )
+
+
+@bp.post("/requests/<int:req_id>/arrangement-decide")
+def arrangement_decide(req_id):
+    req = _get(req_id)
+    if req.status != "arranged_pending":
+        flash("This arrangement is not awaiting Admin Head approval.", "error")
         return redirect(url_for("guest_house.request_view", req_id=req.id))
+
+    admin_heads = _get_admin_heads(req)
+    if g.user not in admin_heads and not can(g.user, CODE, "admin") and not g.user.is_superadmin:
+        abort(403)
+
+    action = request.form.get("action")
+    remarks = request.form.get("remarks", "").strip()
+
+    if action == "approve":
+        _execute_arrangement_approval(req, g.user, remarks)
+        flash(f"Arrangement for {req.req_no} approved. Confirmation emails sent to Requester, Admin Department, and Guests.", "success")
+    elif action == "reject":
+        _execute_arrangement_rejection(req, g.user, remarks)
+        flash(f"Arrangement for {req.req_no} returned to Admin Desk for revision.", "warning")
+    else:
+        flash("Unknown action.", "error")
+
+    return redirect(url_for("guest_house.request_view", req_id=req.id))
     return _arrange_page(req)
 
 
@@ -1228,7 +1457,64 @@ def _read_arrangement_fields(req):
     f = request.form
     errors = []
     req.food_arrangement = f.get("food_arrangement", "").strip()
-    req.ticket_arrangement = f.get("ticket_arrangement", "").strip()
+    if req.is_two_way_ticket or "onward_ticket_arrangement" in f:
+        onward = f.get("onward_ticket_arrangement", "").strip()
+        ret = f.get("return_ticket_arrangement", "").strip()
+        ret_from = f.get("ticket_ret_from", "").strip() or req.ticket_data.get("return_from") or req.ticket_data.get("to") or ""
+        ret_to = f.get("ticket_ret_to", "").strip() or req.ticket_data.get("return_to") or req.ticket_data.get("from") or ""
+        ret_date = f.get("ticket_ret_date", "").strip() or req.ticket_data.get("return_date") or ""
+
+        if not onward and not ret and f.get("ticket_arrangement"):
+            req.ticket_arrangement = f.get("ticket_arrangement", "").strip()
+        else:
+            t_from = req.ticket_data.get("from") or "Origin"
+            t_to = req.ticket_data.get("to") or "Destination"
+            t_date = req.ticket_data.get("travel_date") or ""
+
+            lines = []
+            if onward:
+                lines.append(f"Onward ({t_from} → {t_to}{' on ' + t_date if t_date else ''}): {onward}")
+            else:
+                lines.append(f"Onward ({t_from} → {t_to}{' on ' + t_date if t_date else ''}):")
+
+            ret_route = f"{ret_from} → {ret_to}" if (ret_from or ret_to) else "Return"
+            ret_date_str = f" on {ret_date}" if ret_date else ""
+            if ret:
+                lines.append(f"Return ({ret_route}{ret_date_str}): {ret}")
+                ret_status = "arranged"
+            else:
+                lines.append(f"Return ({ret_route}{ret_date_str}): Open (Pending return booking)")
+                ret_status = "open"
+
+            arr_data = {
+                "onward": onward,
+                "return": ret,
+                "return_status": ret_status,
+                "return_from": ret_from,
+                "return_to": ret_to,
+                "return_date": ret_date,
+            }
+            lines.append(f"<!--TICKET_ARR_DATA:{json.dumps(arr_data)}-->")
+            req.ticket_arrangement = "\n".join(lines).strip()
+
+            if ret_from or ret_to or ret_date:
+                try:
+                    td = dict(req.ticket_data)
+                    td["return_from"] = ret_from
+                    td["return_to"] = ret_to
+                    if ret_date:
+                        td["return_date"] = ret_date
+                    if req.ticket_note and "<!--TICKET_DATA:" in req.ticket_note:
+                        req.ticket_note = re.sub(
+                            r"<!--TICKET_DATA:.*?-->",
+                            f"<!--TICKET_DATA:{json.dumps(td)}-->",
+                            req.ticket_note,
+                            flags=re.S
+                        )
+                except Exception:
+                    pass
+    else:
+        req.ticket_arrangement = f.get("ticket_arrangement", "").strip()
     req.desk_remarks = f.get("desk_remarks", "").strip()
     if "expenses_by" in f:
         valid_expenses = set(get_expenses_by())
@@ -1271,13 +1557,13 @@ def _read_arrangement_fields(req):
             guest.hotel_room_no = f.get(p + "hotel_room_no", "").strip()
             guest.hotel_cost = _num(f.get(p + "hotel_cost"))
 
-    # Sharing inside this request: never more people in a room at once than it has beds.
+    # Sharing inside this request: never more people in a room at once than its occupancy limit.
     in_rooms = [x for x in req.guests if x.stay_type == "guest_house" and x.room_id and x.arrival and x.departure]
     for guest in in_rooms:
         together = [o for o in in_rooms if o.room_id == guest.room_id
                     and o.arrival < guest.departure and guest.arrival < o.departure]
         if len(together) > guest.room.capacity:
-            errors.append(f"Room {guest.room} has {guest.room.capacity} bed(s) but {len(together)} guests overlap in it.")
+            errors.append(f"Room {guest.room} has an occupancy of {guest.room.capacity} but {len(together)} guests overlap in it.")
             break
 
     # Trips are replaced wholesale from the form rows.
@@ -1336,8 +1622,19 @@ def _missing_for_finalize(req):
         errors.append("Vehicle was requested - add at least one trip.")
     if req.need_food and not req.food_arrangement:
         errors.append("Food was requested - fill the food arrangement.")
-    if req.need_ticket and not req.ticket_arrangement:
-        errors.append("Ticket was requested - fill the ticket arrangement.")
+    if req.need_ticket:
+        if req.is_two_way_ticket:
+            arr_data = req.ticket_arr_data
+            onward = arr_data.get("onward", "").strip()
+            if not onward:
+                m_on = re.search(r"Onward(?:\s*\(.*?\))?:\s*([^\n]+)", req.ticket_arrangement or "")
+                if m_on and m_on.group(1).strip():
+                    onward = m_on.group(1).strip()
+            if not onward:
+                errors.append("Ticket was requested - fill the onward ticket arrangement.")
+        else:
+            if not req.ticket_arrangement:
+                errors.append("Ticket was requested - fill the ticket arrangement.")
     return errors
 
 
@@ -1503,7 +1800,7 @@ MASTERS = {
     "rooms": (Room, "Rooms", [
         ("guest_house_id", "Guest house", "guest_house", True), ("room_no", "Room no.", "text", True),
         ("room_type", "Type", ["Single", "Double", "Twin", "Suite", "Dormitory"], True),
-        ("capacity", "Beds", "int", True), ("amenities", "Amenities", "text", False), ("remarks", "Remarks", "text", False)]),
+        ("capacity", "Occupancy", "int", True), ("amenities", "Amenities", "text", False), ("remarks", "Remarks", "text", False)]),
     "hotels": (Hotel, "Hotels", [
         ("name", "Name", "text", True), ("city", "City", "text", False), ("address", "Address", "text", False),
         ("contact_person", "Contact person", "text", False), ("phone", "Phone", "text", False),

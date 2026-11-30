@@ -865,18 +865,55 @@
           <div id="ticket_return_section" style="display:none;background:#ffffff;border:1px solid #86efac;border-radius:6px;padding:12px 14px;margin-bottom:14px;width:100%;box-sizing:border-box;">
             <div style="font-size:12.5px;font-weight:700;color:#15803d;margin-bottom:10px;display:flex;align-items:center;gap:6px;">
               <span>Return Journey</span>
+              <span style="font-size:11px;font-weight:normal;color:#64748b;">(Optional at booking time - can be decided later)</span>
             </div>
             <div style="display:grid;grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; align-items:start; width:100%;">
               <div>
-                <label id="ticket_ret_from_label" for="ticket_ret_from" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return From <span style="color:#dc2626">*</span></label>
-                <input type="text" id="ticket_ret_from" name="ticket_ret_from" placeholder="Return departure origin" style="width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                <label id="ticket_ret_from_label" for="ticket_ret_from_flight" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return From (Airport)</label>
+                <select id="ticket_ret_from_flight" aria-label="Return Departure Airport" onchange="onTicketLocChange('ret_from')" style="width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                  <option value="">Select return departure airport…</option>
+                  {% for apt in airports %}
+                    {% set apt_val = (apt.city ~ ' - ' if apt.city else '') ~ apt.name ~ (' (' ~ apt.code ~ ')' if apt.code else '') %}
+                    <option value="{{ apt_val }}">{{ apt_val }}</option>
+                  {% endfor %}
+                  <option value="__other__">Other (enter manually)…</option>
+                </select>
+                <select id="ticket_ret_from_rail" aria-label="Return Departure Station" onchange="onTicketLocChange('ret_from')" style="display:none;width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                  <option value="">Select return departure station…</option>
+                  {% for rst in railway_stations %}
+                    {% set rst_val = (rst.city ~ ' - ' if rst.city else '') ~ rst.name ~ (' (' ~ rst.code ~ ')' if rst.code else '') %}
+                    <option value="{{ rst_val }}">{{ rst_val }}</option>
+                  {% endfor %}
+                  <option value="__other__">Other (enter manually)…</option>
+                </select>
+                <input type="text" id="ticket_ret_from_bus" placeholder="Return Origin (City / Station / Bus Stand)" list="gh_location_list" oninput="onTicketLocChange('ret_from')" style="display:none;width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                <input type="text" id="ticket_ret_from_other" placeholder="Enter return departure location" oninput="onTicketLocChange('ret_from')" style="display:none;margin-top:6px;width:100%;height:34px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:12px;box-sizing:border-box">
+                <input type="hidden" id="ticket_ret_from" name="ticket_ret_from" value="">
               </div>
               <div>
-                <label id="ticket_ret_to_label" for="ticket_ret_to" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return To <span style="color:#dc2626">*</span></label>
-                <input type="text" id="ticket_ret_to" name="ticket_ret_to" placeholder="Return destination" style="width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                <label id="ticket_ret_to_label" for="ticket_ret_to_flight" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return To (Airport)</label>
+                <select id="ticket_ret_to_flight" aria-label="Return Arrival Airport" onchange="onTicketLocChange('ret_to')" style="width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                  <option value="">Select return arrival airport…</option>
+                  {% for apt in airports %}
+                    {% set apt_val = (apt.city ~ ' - ' if apt.city else '') ~ apt.name ~ (' (' ~ apt.code ~ ')' if apt.code else '') %}
+                    <option value="{{ apt_val }}">{{ apt_val }}</option>
+                  {% endfor %}
+                  <option value="__other__">Other (enter manually)…</option>
+                </select>
+                <select id="ticket_ret_to_rail" aria-label="Return Arrival Station" onchange="onTicketLocChange('ret_to')" style="display:none;width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                  <option value="">Select return arrival station…</option>
+                  {% for rst in railway_stations %}
+                    {% set rst_val = (rst.city ~ ' - ' if rst.city else '') ~ rst.name ~ (' (' ~ rst.code ~ ')' if rst.code else '') %}
+                    <option value="{{ rst_val }}">{{ rst_val }}</option>
+                  {% endfor %}
+                  <option value="__other__">Other (enter manually)…</option>
+                </select>
+                <input type="text" id="ticket_ret_to_bus" placeholder="Return Destination (City / Station / Bus Stand)" list="gh_location_list" oninput="onTicketLocChange('ret_to')" style="display:none;width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
+                <input type="text" id="ticket_ret_to_other" placeholder="Enter return arrival location" oninput="onTicketLocChange('ret_to')" style="display:none;margin-top:6px;width:100%;height:34px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:12px;box-sizing:border-box">
+                <input type="hidden" id="ticket_ret_to" name="ticket_ret_to" value="">
               </div>
               <div>
-                <label for="ticket_return_date" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return Date <span style="color:#dc2626">*</span></label>
+                <label for="ticket_return_date" style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;display:block">Return Date</label>
                 <input type="date" id="ticket_return_date" name="ticket_return_date" style="width:100%;height:36px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:13px;box-sizing:border-box">
               </div>
               <div>
@@ -1162,10 +1199,8 @@ function renderFoodLocationSelector(mealType, gidx, dkey, currentVal, placeholde
         if (onwardPref && (data.travel_pref || data.onward_pref)) onwardPref.value = data.travel_pref || data.onward_pref;
 
         // Return details
-        const retFrom = document.getElementById("ticket_ret_from");
-        if (retFrom && data.return_from) retFrom.value = data.return_from;
-        const retTo = document.getElementById("ticket_ret_to");
-        if (retTo && data.return_to) retTo.value = data.return_to;
+        if (data.return_from && typeof setTicketLocValue === "function") setTicketLocValue("ret_from", data.return_from);
+        if (data.return_to && typeof setTicketLocValue === "function") setTicketLocValue("ret_to", data.return_to);
         const retDate = document.getElementById("ticket_return_date");
         if (retDate && data.return_date) retDate.value = data.return_date;
         const retPref = document.getElementById("ticket_return_pref");
@@ -1189,10 +1224,8 @@ function renderFoodLocationSelector(mealType, gidx, dkey, currentVal, placeholde
         const r2 = document.getElementById("trip_type_twoway");
         if (r2) { r2.checked = true; }
         if (typeof onTicketTripTypeChange === "function") onTicketTripTypeChange();
-        const retFrom = document.getElementById("ticket_ret_from");
-        const retTo = document.getElementById("ticket_ret_to");
-        if (retFrom && mTo) retFrom.value = mTo[1].trim();
-        if (retTo && mFrom) retTo.value = mFrom[1].trim();
+        if (mTo && typeof setTicketLocValue === "function") setTicketLocValue("ret_from", mTo[1].trim());
+        if (mFrom && typeof setTicketLocValue === "function") setTicketLocValue("ret_to", mFrom[1].trim());
         const retPref = document.getElementById("ticket_return_pref");
         if (retPref) retPref.value = mReturn[1].trim();
       }
@@ -2278,30 +2311,13 @@ if (reqForm) {
       let retPref = "";
 
       if (isTwoWay) {
-        retFrom = document.getElementById("ticket_ret_from")?.value.trim() || "";
-        retTo = document.getElementById("ticket_ret_to")?.value.trim() || "";
+        retFrom = typeof getTicketLocValue === "function" ? getTicketLocValue("ret_from") : (document.getElementById("ticket_ret_from")?.value.trim() || "");
+        retTo = typeof getTicketLocValue === "function" ? getTicketLocValue("ret_to") : (document.getElementById("ticket_ret_to")?.value.trim() || "");
         retDate = document.getElementById("ticket_return_date")?.value.trim() || "";
         retPref = document.getElementById("ticket_return_pref")?.value.trim() || "";
 
-        if (!retFrom) {
-          alert("Please enter the 'Return From' location.");
-          document.getElementById("ticket_ret_from")?.focus();
-          e.preventDefault();
-          return false;
-        }
-        if (!retTo) {
-          alert("Please enter the 'Return To' location.");
-          document.getElementById("ticket_ret_to")?.focus();
-          e.preventDefault();
-          return false;
-        }
-        if (!retDate) {
-          alert("Please select the Return travel date.");
-          document.getElementById("ticket_return_date")?.focus();
-          e.preventDefault();
-          return false;
-        }
-        if (retDate < onwardDate) {
+        // Return details are NOT mandatory at booking time (can be decided / arranged later)
+        if (retDate && onwardDate && retDate < onwardDate) {
           alert("Return travel date cannot be before onward travel date.");
           document.getElementById("ticket_return_date")?.focus();
           e.preventDefault();
@@ -2344,7 +2360,11 @@ if (reqForm) {
         `Onward Journey: ${fromVal} -> ${toVal} on ${onwardDate}${onwardPref ? ' (' + onwardPref + ')' : ''}`
       ];
       if (isTwoWay) {
-        lines.push(`Return Journey: ${retFrom} -> ${retTo} on ${retDate}${retPref ? ' (' + retPref + ')' : ''}`);
+        if (retFrom || retTo || retDate) {
+          lines.push(`Return Journey: ${retFrom || 'TBD'} -> ${retTo || 'TBD'}${retDate ? ' on ' + retDate : ''}${retPref ? ' (' + retPref + ')' : ''}`);
+        } else {
+          lines.push(`Return Journey: Open / To be decided later`);
+        }
       }
       if (remarksVal) lines.push(`Remarks / Preferences: ${remarksVal}`);
 
@@ -2431,10 +2451,11 @@ function onTicketTripTypeChange() {
   if (isTwoWay) {
     const fromVal = typeof getTicketLocValue === "function" ? getTicketLocValue("from") : (document.getElementById("ticket_from")?.value.trim() || "");
     const toVal = typeof getTicketLocValue === "function" ? getTicketLocValue("to") : (document.getElementById("ticket_to")?.value.trim() || "");
-    const retFrom = document.getElementById("ticket_ret_from");
-    const retTo = document.getElementById("ticket_ret_to");
-    if (retFrom && !retFrom.value && toVal) retFrom.value = toVal;
-    if (retTo && !retTo.value && fromVal) retTo.value = fromVal;
+    const currentRetFrom = typeof getTicketLocValue === "function" ? getTicketLocValue("ret_from") : (document.getElementById("ticket_ret_from")?.value.trim() || "");
+    const currentRetTo = typeof getTicketLocValue === "function" ? getTicketLocValue("ret_to") : (document.getElementById("ticket_ret_to")?.value.trim() || "");
+
+    if (!currentRetFrom && toVal && typeof setTicketLocValue === "function") setTicketLocValue("ret_from", toVal);
+    if (!currentRetTo && fromVal && typeof setTicketLocValue === "function") setTicketLocValue("ret_to", fromVal);
 
     const onwardDate = document.getElementById("ticket_onward_date")?.value;
     const retDate = document.getElementById("ticket_return_date");
@@ -2666,7 +2687,8 @@ function setTicketLocValue(which, val) {
 
   if (hiddenInp) hiddenInp.value = val;
     // Sync searchable select trigger displays
-    ['ticket_from_flight', 'ticket_to_flight', 'ticket_from_rail', 'ticket_to_rail'].forEach(id => {
+    ['ticket_from_flight', 'ticket_to_flight', 'ticket_from_rail', 'ticket_to_rail',
+     'ticket_ret_from_flight', 'ticket_ret_to_flight', 'ticket_ret_from_rail', 'ticket_ret_to_rail'].forEach(id => {
       const s = document.getElementById(id);
       const w = document.querySelector(`.gh-searchable-select[data-for="${id}"]`);
       if (s && w) {
@@ -2690,6 +2712,8 @@ function updateTicketLocationLists() {
   const mode = modeSelect ? modeSelect.value.trim() : "";
   const fromLbl = document.getElementById("ticket_from_label");
   const toLbl = document.getElementById("ticket_to_label");
+  const retFromLbl = document.getElementById("ticket_ret_from_label");
+  const retToLbl = document.getElementById("ticket_ret_to_label");
 
   const fromFlight = document.getElementById("ticket_from_flight");
   const toFlight = document.getElementById("ticket_to_flight");
@@ -2700,8 +2724,18 @@ function updateTicketLocationLists() {
   const fromOther = document.getElementById("ticket_from_other");
   const toOther = document.getElementById("ticket_to_other");
 
+  const retFromFlight = document.getElementById("ticket_ret_from_flight");
+  const retToFlight = document.getElementById("ticket_ret_to_flight");
+  const retFromRail = document.getElementById("ticket_ret_from_rail");
+  const retToRail = document.getElementById("ticket_ret_to_rail");
+  const retFromBus = document.getElementById("ticket_ret_from_bus");
+  const retToBus = document.getElementById("ticket_ret_to_bus");
+  const retFromOther = document.getElementById("ticket_ret_from_other");
+  const retToOther = document.getElementById("ticket_ret_to_other");
+
   // Hide all native inputs
-  [fromFlight, toFlight, fromRail, toRail, fromBus, toBus].forEach(el => {
+  [fromFlight, toFlight, fromRail, toRail, fromBus, toBus,
+   retFromFlight, retToFlight, retFromRail, retToRail, retFromBus, retToBus].forEach(el => {
     if (el) el.style.display = "none";
   });
 
@@ -2713,8 +2747,13 @@ function updateTicketLocationLists() {
   if (mode === "Rail") {
     const fromRailWrap = document.querySelector('.gh-searchable-select[data-for="ticket_from_rail"]');
     const toRailWrap = document.querySelector('.gh-searchable-select[data-for="ticket_to_rail"]');
+    const retFromRailWrap = document.querySelector('.gh-searchable-select[data-for="ticket_ret_from_rail"]');
+    const retToRailWrap = document.querySelector('.gh-searchable-select[data-for="ticket_ret_to_rail"]');
     if (fromRailWrap) fromRailWrap.style.display = "block"; else if (fromRail) fromRail.style.display = "block";
     if (toRailWrap) toRailWrap.style.display = "block"; else if (toRail) toRail.style.display = "block";
+    if (retFromRailWrap) retFromRailWrap.style.display = "block"; else if (retFromRail) retFromRail.style.display = "block";
+    if (retToRailWrap) retToRailWrap.style.display = "block"; else if (retToRail) retToRail.style.display = "block";
+
     if (fromLbl) {
       fromLbl.setAttribute("for", "ticket_from_rail");
       fromLbl.innerHTML = 'From (Station) <span style="color:#dc2626">*</span>';
@@ -2723,11 +2762,21 @@ function updateTicketLocationLists() {
       toLbl.setAttribute("for", "ticket_to_rail");
       toLbl.innerHTML = 'To (Station) <span style="color:#dc2626">*</span>';
     }
-    onTicketLocChange('from');
-    onTicketLocChange('to');
+    if (retFromLbl) {
+      retFromLbl.setAttribute("for", "ticket_ret_from_rail");
+      retFromLbl.innerHTML = 'Return From (Station)';
+    }
+    if (retToLbl) {
+      retToLbl.setAttribute("for", "ticket_ret_to_rail");
+      retToLbl.innerHTML = 'Return To (Station)';
+    }
+    ['from', 'to', 'ret_from', 'ret_to'].forEach(w => onTicketLocChange(w));
   } else if (mode === "Bus") {
     if (fromBus) fromBus.style.display = "block";
     if (toBus) toBus.style.display = "block";
+    if (retFromBus) retFromBus.style.display = "block";
+    if (retToBus) retToBus.style.display = "block";
+
     if (fromLbl) {
       fromLbl.setAttribute("for", "ticket_from_bus");
       fromLbl.innerHTML = 'From <span style="color:#dc2626">*</span>';
@@ -2736,16 +2785,30 @@ function updateTicketLocationLists() {
       toLbl.setAttribute("for", "ticket_to_bus");
       toLbl.innerHTML = 'To <span style="color:#dc2626">*</span>';
     }
+    if (retFromLbl) {
+      retFromLbl.setAttribute("for", "ticket_ret_from_bus");
+      retFromLbl.innerHTML = 'Return From';
+    }
+    if (retToLbl) {
+      retToLbl.setAttribute("for", "ticket_ret_to_bus");
+      retToLbl.innerHTML = 'Return To';
+    }
     if (fromOther) fromOther.style.display = "none";
     if (toOther) toOther.style.display = "none";
-    onTicketLocChange('from');
-    onTicketLocChange('to');
+    if (retFromOther) retFromOther.style.display = "none";
+    if (retToOther) retToOther.style.display = "none";
+    ['from', 'to', 'ret_from', 'ret_to'].forEach(w => onTicketLocChange(w));
   } else {
     // Flight or default
     const fromFlightWrap = document.querySelector('.gh-searchable-select[data-for="ticket_from_flight"]');
     const toFlightWrap = document.querySelector('.gh-searchable-select[data-for="ticket_to_flight"]');
+    const retFromFlightWrap = document.querySelector('.gh-searchable-select[data-for="ticket_ret_from_flight"]');
+    const retToFlightWrap = document.querySelector('.gh-searchable-select[data-for="ticket_ret_to_flight"]');
     if (fromFlightWrap) fromFlightWrap.style.display = "block"; else if (fromFlight) fromFlight.style.display = "block";
     if (toFlightWrap) toFlightWrap.style.display = "block"; else if (toFlight) toFlight.style.display = "block";
+    if (retFromFlightWrap) retFromFlightWrap.style.display = "block"; else if (retFromFlight) retFromFlight.style.display = "block";
+    if (retToFlightWrap) retToFlightWrap.style.display = "block"; else if (retToFlight) retToFlight.style.display = "block";
+
     if (fromLbl) {
       fromLbl.setAttribute("for", "ticket_from_flight");
       fromLbl.innerHTML = 'From (Airport) <span style="color:#dc2626">*</span>';
@@ -2754,8 +2817,15 @@ function updateTicketLocationLists() {
       toLbl.setAttribute("for", "ticket_to_flight");
       toLbl.innerHTML = 'To (Airport) <span style="color:#dc2626">*</span>';
     }
-    onTicketLocChange('from');
-    onTicketLocChange('to');
+    if (retFromLbl) {
+      retFromLbl.setAttribute("for", "ticket_ret_from_flight");
+      retFromLbl.innerHTML = 'Return From (Airport)';
+    }
+    if (retToLbl) {
+      retToLbl.setAttribute("for", "ticket_ret_to_flight");
+      retToLbl.innerHTML = 'Return To (Airport)';
+    }
+    ['from', 'to', 'ret_from', 'ret_to'].forEach(w => onTicketLocChange(w));
   }
 }
 
@@ -2929,6 +2999,10 @@ function syncSearchableSelects() {
   initSearchableSelect("ticket_to_flight", "🔍 Search arrival airport (e.g. DEL, Delhi)…");
   initSearchableSelect("ticket_from_rail", "🔍 Search departure station (e.g. CSMT, Mumbai)…");
   initSearchableSelect("ticket_to_rail", "🔍 Search arrival station (e.g. NDLS, Delhi)…");
+  initSearchableSelect("ticket_ret_from_flight", "🔍 Search return departure airport…");
+  initSearchableSelect("ticket_ret_to_flight", "🔍 Search return arrival airport…");
+  initSearchableSelect("ticket_ret_from_rail", "🔍 Search return departure station…");
+  initSearchableSelect("ticket_ret_to_rail", "🔍 Search return arrival station…");
 }
 
 

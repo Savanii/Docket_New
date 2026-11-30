@@ -51,7 +51,7 @@
     <!-- Top Requisition Header -->
     <div style="border-bottom: 2px solid #1e3a8a; padding-bottom: 10px; margin-bottom: 18px;">
       <h2 style="margin: 0 0 6px 0; color: #1e3a8a; font-size: 18px; font-family: Arial, Helvetica, sans-serif;">
-        {{ req.site.name if req.site else 'Docket' }} · Guest Requisition Arrangements
+        {{ req.site.name if req.site else 'One Nest' }} · Guest Requisition Arrangements
       </h2>
       <div style="font-size: 12.5px; color: #334155; line-height: 1.6;">
         <b>Requisition:</b> {{ req.req_no }} &nbsp;|&nbsp;
@@ -204,7 +204,7 @@
           <td style="border: 2px solid #000000; padding: 6px 8px; font-weight: bold;">TICKETS</td>
           <td style="border: 2px solid #000000; padding: 6px 8px;">{{ 'YES' if req.need_ticket else 'NO' }}</td>
           <td style="border: 2px solid #000000; padding: 6px 8px;">{{ req.clean_ticket_note or '' }}</td>
-          <td style="border: 2px solid #000000; padding: 6px 8px;">{{ req.ticket_arrangement or '' }}</td>
+          <td style="border: 2px solid #000000; padding: 6px 8px; white-space: pre-line;">{{ req.clean_ticket_arrangement or req.ticket_arrangement or '' }}</td>
         </tr>
 
         {% if req.desk_remarks %}
@@ -265,7 +265,7 @@
       {% if req.arranged_by %}
       Arranged by <b>{{ req.arranged_by.name }}</b>{% if req.arranged_at %} on {{ req.arranged_at.strftime('%d-%m-%Y %H:%M') }}{% endif %}.
       {% endif %}
-      This is an automated notification from Docket Administration Desk.
+      This is an automated notification from One Nest Administration Desk.
     </div>
 
   </div>

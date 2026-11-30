@@ -7,11 +7,12 @@ STATUSES = {
     "returned": "Sent back",
     "rejected": "Rejected",
     "approved": "Approved - awaiting arrangement",
+    "arranged_pending": "Arranged - awaiting Admin Head approval",
     "arranged": "Arranged",
     "completed": "Completed",
     "cancelled": "Cancelled",
 }
-BOOKED = ("approved", "arranged")  # only these hold rooms and vehicles
+BOOKED = ("approved", "arranged_pending", "arranged")  # only these hold rooms and vehicles
 VISIT_TYPES = ["Official visit", "Audit", "Customer", "Vendor / Contractor", "Interview", "Training",
                "New joinee", "Group company", "Government / Statutory", "Other"]
 EXPENSES_BY = ["Company", "Department (cost centre)", "Guest / Visitor", "Group company"]
@@ -220,6 +221,8 @@ class GuestRequest(db.Model):
     arranged_by_id = db.Column(db.String(50), db.ForeignKey("employees.employee_id"))
     arranged_at = db.Column(db.DateTime)
     arrangement_version = db.Column(db.Integer, default=0, nullable=False)
+    arrangement_approved_by_id = db.Column(db.String(50), db.ForeignKey("employees.employee_id"))
+    arrangement_approved_at = db.Column(db.DateTime)
     completed_at = db.Column(db.DateTime)
     cancelled_at = db.Column(db.DateTime)
     cancel_reason = db.Column(db.Text)
@@ -230,6 +233,7 @@ class GuestRequest(db.Model):
     applicant = db.relationship("Employee", foreign_keys=[applicant_id])
     site = db.relationship("core.models.Site")
     arranged_by = db.relationship("Employee", foreign_keys=[arranged_by_id])
+    arrangement_approved_by = db.relationship("Employee", foreign_keys=[arrangement_approved_by_id])
     guests = db.relationship("Guest", back_populates="request", cascade="all, delete-orphan", order_by="Guest.id")
     trips = db.relationship("Trip", back_populates="request", cascade="all, delete-orphan", order_by="Trip.start")
 
@@ -282,6 +286,64 @@ class GuestRequest(db.Model):
         return re.sub(r"<!--FOOD_DATA:.*?-->", "", self.food_note, flags=re.S).strip()
 
     @property
+    def ticket_data(self):
+        if not self.ticket_note:
+            return {}
+        import re, json
+        m_json = re.search(r"<!--TICKET_DATA:(.*?)-->", self.ticket_note, flags=re.S)
+        if m_json:
+            try:
+                return json.loads(m_json.group(1))
+            except Exception:
+                pass
+        return {}
+
+    @property
+    def is_two_way_ticket(self):
+        if not self.need_ticket:
+            return False
+        td = self.ticket_data
+        if td.get("trip_type") == "two_way":
+            return True
+        if self.ticket_note and ("Two way" in self.ticket_note or "Return Journey" in self.ticket_note or "Return:" in self.ticket_note):
+            return True
+        return False
+
+    @property
+    def ticket_arr_data(self):
+        if not self.ticket_arrangement:
+            return {}
+        import re, json
+        m_json = re.search(r"<!--TICKET_ARR_DATA:(.*?)-->", self.ticket_arrangement, flags=re.S)
+        if m_json:
+            try:
+                return json.loads(m_json.group(1))
+            except Exception:
+                pass
+        # Fallback parsing from text lines
+        res = {}
+        raw = self.ticket_arrangement
+        m_on = re.search(r"Onward(?:\s*\(.*?\))?:\s*(.*?)(?=\nReturn|$)", raw, flags=re.S)
+        if m_on:
+            res["onward"] = m_on.group(1).strip()
+        m_ret = re.search(r"Return(?:\s*\(.*?\))?:\s*(.*?)$", raw, flags=re.S)
+        if m_ret:
+            ret_val = m_ret.group(1).strip()
+            if not ret_val.startswith("Open"):
+                res["return"] = ret_val
+                res["return_status"] = "arranged"
+            else:
+                res["return_status"] = "open"
+        return res
+
+    @property
+    def clean_ticket_arrangement(self):
+        if not self.ticket_arrangement:
+            return ""
+        import re
+        return re.sub(r"<!--TICKET_ARR_DATA:.*?-->", "", self.ticket_arrangement, flags=re.S).strip()
+
+    @property
     def clean_ticket_note(self):
         if not self.ticket_note:
             return ""
@@ -324,6 +386,8 @@ class GuestRequest(db.Model):
                         ret += f" ({ret_pref})"
                     if ret:
                         lines.append(ret)
+                    else:
+                        lines.append("Return: Open (To be decided / arranged later)")
 
                 if remarks:
                     lines.append(f"Remarks: {remarks}")
