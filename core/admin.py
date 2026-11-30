@@ -10,7 +10,7 @@ from core.registry import APPS, get_setting, set_setting
 from core.security import superadmin_required
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
-SUBJECT_TYPES = {"all": "Everyone", "department": "Department", "employee": "Employee"}
+SUBJECT_TYPES = {"all": "Everyone", "department": "Department", "employee": "Employee", "email": "Email address"}
 PAGE_SIZE = 50
 
 
@@ -316,12 +316,28 @@ def app_config(code):
             flash("Configuration saved.", "success")
         return redirect(url_for("admin.app_config", code=code, tab=tab))
 
+    curr_site_id = g.get("site_id")
+    grants_q = AppGrant.query.filter_by(app_code=code)
+    if curr_site_id:
+        grants_q = grants_q.filter((AppGrant.site_id == curr_site_id) | (AppGrant.site_id.is_(None)))
     grants = {}
-    for gr in AppGrant.query.filter_by(app_code=code).all():
+    for gr in grants_q.all():
         grants.setdefault(gr.permission, []).append(gr)
     names = {e.employee_id: e.name for e in Employee.query.filter(Employee.employee_id.in_(
         [gr.subject_value for gs in grants.values() for gr in gs if gr.subject_type == "employee"])).all()}
-    curr_site_id = g.get("site_id")
+
+    # Also load guest houses and hotels for Guest House app notification config
+    guest_houses, hotels = [], []
+    if code == "guest_house":
+        from modules.guest_house.models import GuestHouse, Hotel
+        gh_q = GuestHouse.query.filter_by(is_active=True)
+        h_q = Hotel.query.filter_by(is_active=True)
+        if curr_site_id:
+            gh_q = gh_q.filter((GuestHouse.site_id == curr_site_id) | (GuestHouse.site_id.is_(None)))
+            h_q = h_q.filter((Hotel.site_id == curr_site_id) | (Hotel.site_id.is_(None)))
+        guest_houses = gh_q.order_by(GuestHouse.name).all()
+        hotels = h_q.order_by(Hotel.name).all()
+
     nodes_q = ApprovalNode.query.filter_by(app_code=code)
     if curr_site_id:
         nodes_q = nodes_q.filter_by(site_id=curr_site_id)
@@ -337,12 +353,32 @@ def app_config(code):
         "admin/app_config.html", app=app, tab=tab, grants=grants, names=names, subject_types=SUBJECT_TYPES,
         departments=all_departments(site_id=g.get("site_id")), settings={k: get_setting(code, k) for k in app.all_settings},
         roots=[n for n in nodes if n.parent_id is None], nodes=nodes, preview_emp=preview_emp, preview=preview,
-        people=people,
+        people=people, guest_houses=guest_houses, hotels=hotels,
+        sites=Site.query.filter_by(is_active=True).order_by(Site.name).all(),
     )
 
 
 def _save_grant(app):
     f = request.form
+    curr_site_id = g.get("site_id")
+
+    # Quick update for guest house / hotel master emails if submitted
+    if f.get("gh_id") and f.get("gh_email") is not None:
+        from modules.guest_house.models import GuestHouse
+        gh = db.session.get(GuestHouse, f.get("gh_id", type=int))
+        if gh:
+            gh.email = f.get("gh_email", "").strip().lower() or None
+            flash(f"Updated primary email for {gh.name}.", "success")
+            return True
+
+    if f.get("hotel_id") and f.get("hotel_email") is not None:
+        from modules.guest_house.models import Hotel
+        h = db.session.get(Hotel, f.get("hotel_id", type=int))
+        if h:
+            h.email = f.get("hotel_email", "").strip().lower() or None
+            flash(f"Updated primary email for {h.name}.", "success")
+            return True
+
     if f.get("remove"):
         grant = db.session.get(AppGrant, f.get("remove", type=int))
         if grant and grant.app_code == app.code:
@@ -352,20 +388,40 @@ def _save_grant(app):
             db.session.delete(grant)
         return None
     perm, kind = f.get("permission"), f.get("subject_type")
-    if perm not in app.all_permissions or kind not in SUBJECT_TYPES:
+    valid_perm = (perm in app.all_permissions) or (perm and perm.startswith("notify_"))
+    if not valid_perm or kind not in SUBJECT_TYPES:
         abort(400)
     if perm == "admin" and not g.user.is_superadmin:
         flash("Only a super admin can change application admins.", "error")
         return False
-    value = {"all": "", "department": f.get("department", ""), "employee": f.get("employee_id", "").strip()}[kind]
+    if kind == "all":
+        value = ""
+    elif kind == "department":
+        value = f.get("department", "")
+    elif kind == "employee":
+        value = f.get("employee_id", "").strip()
+    elif kind == "email":
+        value = f.get("email", "").strip().lower()
+        if not value or "@" not in value or "." not in value:
+            flash("Enter a valid email address.", "error")
+            return False
+    else:
+        value = ""
+
     if kind == "employee" and not db.session.get(Employee, value):
         flash("Employee not found.", "error")
         return False
     if kind != "all" and not value:
         flash("Choose who gets this permission.", "error")
         return False
-    if not AppGrant.query.filter_by(app_code=app.code, permission=perm, subject_type=kind, subject_value=value).first():
-        db.session.add(AppGrant(app_code=app.code, permission=perm, subject_type=kind, subject_value=value))
+
+    q = AppGrant.query.filter_by(app_code=app.code, permission=perm, subject_type=kind, subject_value=value)
+    if curr_site_id:
+        q = q.filter_by(site_id=curr_site_id)
+    else:
+        q = q.filter(AppGrant.site_id.is_(None))
+    if not q.first():
+        db.session.add(AppGrant(app_code=app.code, permission=perm, subject_type=kind, subject_value=value, site_id=curr_site_id))
 
 
 def _node(app, node_id):

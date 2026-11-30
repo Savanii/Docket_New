@@ -28,6 +28,7 @@ class GuestHouse(db.Model):
     location = db.Column(db.String(150))
     address = db.Column(db.Text)
     contact_phone = db.Column(db.String(50))
+    email = db.Column(db.String(150))
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     rooms = db.relationship("Room", back_populates="guest_house", order_by="Room.room_no")
     site = db.relationship("core.models.Site")
@@ -58,6 +59,7 @@ class Room(db.Model):
 class Hotel(db.Model):
     __tablename__ = "gh_hotels"
     id = db.Column(db.Integer, primary_key=True)
+    site_id = db.Column(db.Integer, db.ForeignKey("sites.id", ondelete="SET NULL"), index=True)
     name = db.Column(db.String(150), nullable=False)
     city = db.Column(db.String(100))
     address = db.Column(db.Text)
@@ -66,6 +68,7 @@ class Hotel(db.Model):
     email = db.Column(db.String(150))
     tariff = db.Column(db.String(255))  # agreed corporate rate, free text
     is_active = db.Column(db.Boolean, default=True, nullable=False)
+    site = db.relationship("core.models.Site")
 
     def __str__(self):
         return f"{self.name}, {self.city}" if self.city else self.name

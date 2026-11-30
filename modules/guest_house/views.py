@@ -12,7 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from core import approvals
-from core.access import can, holders
+from core.access import can, holder_emails, holders
 from core.approvals import ApprovalError
 from core.db import db
 from core.mail import send_mail
@@ -1279,6 +1279,57 @@ def _execute_arrangement_approval(req, actor, remarks=""):
     if guest_emails:
         unique_guest_emails = list(dict.fromkeys(guest_emails))
         send_mail(unique_guest_emails, subject_title, details, html_body=html_details)
+
+    # 4. Notify Reception (receives email on EVERY confirmed arrangement for this site)
+    reception_emails = holder_emails(CODE, "reception", site_id=req.site_id)
+    if reception_emails:
+        send_mail(reception_emails, f"[Reception] {subject_title}", details, html_body=html_details)
+
+    # 5. Notify Guest House Owner / Caretaker (ONLY when their guest house is booked)
+    gh_guests_map = {}
+    for g in req.guests:
+        if g.stay_type == "guest_house" and g.room and g.room.guest_house:
+            gh_guests_map.setdefault(g.room.guest_house, []).append(g)
+
+    for gh, gh_guests in gh_guests_map.items():
+        gh_emails = set()
+        if gh.email and "@" in gh.email:
+            gh_emails.add(gh.email.strip().lower())
+        for em in holder_emails(CODE, f"notify_gh_{gh.id}", site_id=req.site_id):
+            gh_emails.add(em)
+
+        if gh_emails:
+            gh_html = render_template("guest_house/gh_booking_mail.html", req=req, guest_house=gh, guests=gh_guests)
+            gh_plain = (
+                f"Guest Booking Confirmed: {gh.name}\n"
+                f"Requisition: {req.req_no}\n"
+                f"Guests: {len(gh_guests)}\n"
+                + "\n".join([f"- {g.name}: Room {g.room.room_no if g.room else '-'} ({g.arrival.strftime('%d-%m-%Y %H:%M') if g.arrival else '-'} to {g.departure.strftime('%d-%m-%Y %H:%M') if g.departure else '-'})" for g in gh_guests])
+            )
+            send_mail(sorted(list(gh_emails)), f"[Booking Confirmed] {gh.name} - {req.req_no}", gh_plain, html_body=gh_html)
+
+    # 6. Notify Hotel (ONLY when their hotel is booked)
+    hotel_guests_map = {}
+    for g in req.guests:
+        if g.stay_type == "hotel" and g.hotel:
+            hotel_guests_map.setdefault(g.hotel, []).append(g)
+
+    for h, h_guests in hotel_guests_map.items():
+        h_emails = set()
+        if h.email and "@" in h.email:
+            h_emails.add(h.email.strip().lower())
+        for em in holder_emails(CODE, f"notify_hotel_{h.id}", site_id=req.site_id):
+            h_emails.add(em)
+
+        if h_emails:
+            h_html = render_template("guest_house/hotel_booking_mail.html", req=req, hotel=h, guests=h_guests)
+            h_plain = (
+                f"Hotel Reservation Confirmed: {h.name}\n"
+                f"Requisition: {req.req_no}\n"
+                f"Guests: {len(h_guests)}\n"
+                + "\n".join([f"- {g.name}: Ref {g.hotel_booking_ref or '-'} Room {g.hotel_room_no or '-'} ({g.arrival.strftime('%d-%m-%Y %H:%M') if g.arrival else '-'} to {g.departure.strftime('%d-%m-%Y %H:%M') if g.departure else '-'})" for g in h_guests])
+            )
+            send_mail(sorted(list(h_emails)), f"[Reservation Order] {h.name} - {req.req_no}", h_plain, html_body=h_html)
 
     db.session.commit()
 

@@ -12,6 +12,7 @@ APP = AppDef(
     permissions={
         "desk": "Admin desk - allocate rooms, hotels, vehicles, food & tickets; check guests in/out",
         "adminhead": "Admin Head - approve arrangements before confirmation",
+        "reception": "Reception - receives notification on every confirmed arrangement",
     },
     settings={
         "request_prefix": {"label": "Request number prefix", "type": "text", "default": "GR"},

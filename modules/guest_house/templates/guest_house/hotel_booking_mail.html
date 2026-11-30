@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ hotel.name }} - Booking Confirmation ({{ req.req_no }})</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #000000; background-color: #f8fafc; margin: 0; padding: 16px; font-size: 13px; line-height: 1.4; }
+    .mail-container { max-width: 800px; margin: 0 auto; background: #ffffff; padding: 24px; border: 1px solid #cbd5e1; }
+    table.grid-tbl { width: 100%; border-collapse: collapse; border: 2px solid #000000; margin-bottom: 18px; font-size: 13px; }
+    table.grid-tbl th { border: 1px solid #000000; padding: 6px 8px; text-align: left; font-weight: bold; color: #1e3a8a; background-color: #f1f5f9; }
+    table.grid-tbl td { border: 1px solid #000000; padding: 6px 8px; vertical-align: top; color: #000000; }
+  </style>
+</head>
+<body style="font-family: Arial, Helvetica, sans-serif; color: #000000; background-color: #f8fafc; margin: 0; padding: 16px; font-size: 13px; line-height: 1.4;">
+  <div class="mail-container" style="max-width: 800px; margin: 0 auto; background: #ffffff; padding: 24px; border: 1px solid #cbd5e1;">
+
+    <div style="border-bottom: 2px solid #1e3a8a; padding-bottom: 10px; margin-bottom: 18px;">
+      <h2 style="margin: 0 0 6px 0; color: #1e3a8a; font-size: 18px;">
+        🏨 Hotel Booking Order: {{ hotel.name }}
+      </h2>
+      <div style="font-size: 12.5px; color: #334155; line-height: 1.6;">
+        <b>Requisition:</b> {{ req.req_no }} &nbsp;|&nbsp;
+        <b>Site:</b> {{ req.site.name if req.site else 'One Nest' }} &nbsp;|&nbsp;
+        <b>Booked By:</b> {{ req.applicant.name }} ({{ req.department or '' }})
+        {% if req.expenses_by %}&nbsp;|&nbsp; <b>Billing / Expenses:</b> {{ req.expenses_by }}{% endif %}
+      </div>
+    </div>
+
+    <p style="margin-bottom: 14px;">
+      Dear Hotel Reservations / Management,<br><br>
+      Please confirm the reservation for the following guest(s) at <b>{{ hotel.name }}</b> under company requisition <b>{{ req.req_no }}</b>:
+    </p>
+
+    <table class="grid-tbl" style="width: 100%; border-collapse: collapse; border: 2px solid #000000; margin-bottom: 18px;">
+      <thead>
+        <tr>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 35px;">#</th>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 25%;">Guest</th>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 20%;">Contact</th>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 18%;">Booking Ref / Room</th>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 17%;">Check-in</th>
+          <th style="border: 1px solid #000000; padding: 6px 8px; width: 17%;">Check-out</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for g in guests %}
+        <tr>
+          <td style="border: 1px solid #000000; padding: 6px 8px; text-align: center;">{{ loop.index }}</td>
+          <td style="border: 1px solid #000000; padding: 6px 8px;">
+            <b style="text-transform: uppercase;">{{ g.name }}</b>{% if g.gender %} ({{ g.gender }}){% endif %}
+            {% if g.designation or g.organisation %}
+            <div style="font-size: 11px; color: #475569; margin-top: 2px;">
+              {{ g.designation or '' }}{% if g.designation and g.organisation %} · {% endif %}{{ g.organisation or '' }}
+            </div>
+            {% endif %}
+          </td>
+          <td style="border: 1px solid #000000; padding: 6px 8px;">
+            <div>{{ g.mobile or '-' }}</div>
+            {% if g.email %}<div style="font-size: 11px; color: #475569;">{{ g.email }}</div>{% endif %}
+          </td>
+          <td style="border: 1px solid #000000; padding: 6px 8px; font-weight: bold; color: #1e3a8a;">
+            <div>{{ g.hotel_booking_ref or 'Confirmed' }}</div>
+            {% if g.hotel_room_no %}<div style="font-size: 11px; color: #475569;">Room: {{ g.hotel_room_no }}</div>{% endif %}
+            {% if g.hotel_cost %}<div style="font-size: 11px; color: #059669;">Tariff: ₹{{ g.hotel_cost }}</div>{% endif %}
+          </td>
+          <td style="border: 1px solid #000000; padding: 6px 8px; white-space: nowrap;">
+            {{ g.arrival.strftime('%d-%m-%Y %H:%M') if g.arrival else '-' }}
+          </td>
+          <td style="border: 1px solid #000000; padding: 6px 8px; white-space: nowrap;">
+            {{ g.departure.strftime('%d-%m-%Y %H:%M') if g.departure else '-' }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <p style="margin-top: 20px; font-size: 12px; color: #475569;">
+      Please reply confirming receipt and room booking status.<br>
+      Best regards,<br>
+      <b>Administration Department</b><br>
+      {{ req.site.name if req.site else 'One Nest' }}
+    </p>
+
+  </div>
+</body>
+</html>

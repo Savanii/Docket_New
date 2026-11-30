@@ -104,21 +104,29 @@ def departments(site_id=None):
 
 
 class AppGrant(db.Model):
-    """Who holds a permission in an app. subject_type: all / department / employee."""
+    """Who holds a permission in an app. subject_type: all / department / employee / email."""
     __tablename__ = "app_grants"
-    __table_args__ = (db.UniqueConstraint("app_code", "permission", "subject_type", "subject_value"),)
+    __table_args__ = (db.UniqueConstraint("app_code", "permission", "subject_type", "subject_value", "site_id"),)
 
     id = db.Column(db.Integer, primary_key=True)
+    site_id = db.Column(db.Integer, db.ForeignKey("sites.id", ondelete="CASCADE"), nullable=True, index=True)
     app_code = db.Column(db.String(50), nullable=False, index=True)
     permission = db.Column(db.String(50), nullable=False)
     subject_type = db.Column(db.String(20), nullable=False)
     subject_value = db.Column(db.String(150), default="", nullable=False)
 
-    def matches(self, emp):
+    site = db.relationship("Site")
+
+    def matches(self, emp, site_id=None):
+        if self.site_id and site_id and self.site_id != site_id:
+            return False
+        if emp is None:
+            return False
         return {
             "all": True,
             "department": emp.department == self.subject_value,
             "employee": emp.employee_id == self.subject_value,
+            "email": (emp.email.lower() == self.subject_value.lower() if getattr(emp, "email", None) else False),
         }.get(self.subject_type, False)
 
 

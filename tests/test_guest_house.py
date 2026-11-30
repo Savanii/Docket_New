@@ -649,6 +649,121 @@ def test_two_way_ticket_open_return_workflow(app):
     assert "Flight 6E-509" in req.clean_ticket_arrangement
 
 
+def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
+    """Test site-specific access grants, direct email subject type, and arrangement notification routing:
+       - Reception gets notified on all confirmed arrangements for that site.
+       - Guest house owner gets notified only when their guest house is booked.
+       - Hotel owner gets notified only when their hotel is booked.
+    """
+    c = app.test_client()
+    from core.models import AppGrant, Site
+    from modules.guest_house.models import GuestHouse, Hotel
+    from core.access import holder_emails
+
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, plain_body="", html_body=None, sender=None, cc=None):
+        sent_emails.append({
+            "recipients": recipients,
+            "subject": subject,
+            "plain_body": plain_body,
+            "html_body": html_body,
+            "cc": cc,
+        })
+        return True
+
+    import modules.guest_house.views as gh_views
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+
+    site1 = Site.query.filter_by(code="SITE1").first() or Site.query.first()
+    site2 = Site.query.filter(Site.id != site1.id).first()
+    if not site2:
+        site2 = Site(code="SITE2", name="Site Two")
+        db.session.add(site2)
+        db.session.commit()
+
+    # Create two guest houses on different sites
+    gh1 = GuestHouse.query.filter_by(site_id=site1.id).first()
+    if not gh1:
+        gh1 = GuestHouse(name="Site1 Guest House", site_id=site1.id, is_active=True)
+        db.session.add(gh1)
+    gh1.email = "gh1.caretaker@test.com"
+
+    gh2 = GuestHouse(name="Site2 Guest House", site_id=site2.id, is_active=True, email="gh2.caretaker@test.com")
+    db.session.add(gh2)
+
+    # Create two hotels
+    hotel1 = Hotel(name="Hotel Grand One", city="City1", email="grandone@hotel.com", is_active=True, site_id=site1.id)
+    hotel2 = Hotel(name="Hotel Royal Two", city="City2", email="royaltwo@hotel.com", is_active=True, site_id=site2.id)
+    db.session.add_all([hotel1, hotel2])
+    db.session.commit()
+
+    # Configure AppGrant: reception for site1 with direct email
+    db.session.add(AppGrant(app_code="guest_house", permission="reception", subject_type="email",
+                            subject_value="site1.reception@test.com", site_id=site1.id))
+    # Configure AppGrant: additional caretaker for gh1
+    db.session.add(AppGrant(app_code="guest_house", permission=f"notify_gh_{gh1.id}", subject_type="email",
+                            subject_value="extra.gh1@test.com", site_id=site1.id))
+    # Configure AppGrant: additional email for hotel1
+    db.session.add(AppGrant(app_code="guest_house", permission=f"notify_hotel_{hotel1.id}", subject_type="email",
+                            subject_value="extra.hotel1@test.com", site_id=site1.id))
+    db.session.commit()
+
+    # Verify holder_emails isolation by site
+    site1_reception = holder_emails("guest_house", "reception", site_id=site1.id)
+    assert "site1.reception@test.com" in site1_reception
+    site2_reception = holder_emails("guest_house", "reception", site_id=site2.id)
+    assert "site1.reception@test.com" not in site2_reception
+
+    # Create request at site1 booking room in gh1 (no vehicle or food required)
+    res = submit(as_user(c, "1007"), guests=1, need_guest_house="1", need_hotel="0", need_vehicle="0", need_food="0")
+    assert res.status_code == 302
+    req = latest()
+    req.site_id = site1.id
+    db.session.commit()
+
+    # Fast forward approvals
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+    req = latest()
+    assert req.status == "approved"
+
+    # Arrange at gh1
+    room = Room.query.filter_by(guest_house_id=gh1.id, is_active=True).first()
+    if not room:
+        room = Room(guest_house_id=gh1.id, room_no="G101", capacity=2, site_id=site1.id, is_active=True)
+        db.session.add(room)
+        db.session.commit()
+
+    desk = as_user(c, "1004")
+    res_arr = desk.post(f"/apps/guest_house/requests/{req.id}/arrange", data=arrange_form(req, [room]))
+    assert res_arr.status_code == 302
+    req = latest()
+    assert req.status == "arranged_pending"
+
+    sent_emails.clear()
+
+    # Admin Head approves arrangement
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve"})
+    req = latest()
+    assert req.status == "arranged"
+
+    # Verify notifications sent:
+    all_notified_recipients = [r for call in sent_emails for r in call["recipients"]]
+
+    # 1. Reception for site1 was notified
+    assert "site1.reception@test.com" in all_notified_recipients
+
+    # 2. GH1 emails (primary + extra grant) were notified
+    assert "gh1.caretaker@test.com" in all_notified_recipients
+    assert "extra.gh1@test.com" in all_notified_recipients
+
+    # 3. GH2 and Hotels (not booked) were NOT notified
+    assert "gh2.caretaker@test.com" not in all_notified_recipients
+    assert "grandone@hotel.com" not in all_notified_recipients
+    assert "royaltwo@hotel.com" not in all_notified_recipients
+
+
 
 
 
