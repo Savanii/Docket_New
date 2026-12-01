@@ -60,7 +60,19 @@ h1{font-size:22px} h2{font-size:17px} h3{font-size:15px}
 
 /* ---------- approval org chart ---------- */
 .org-workspace{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
-.org-scroll{overflow:auto;padding:8px 0 4px}
+.org-workspace>.stack,.org-workspace .card{min-width:0;max-width:100%}
+.org-zoom-controls{display:inline-flex;align-items:center;gap:2px;background:var(--page);border:1px solid var(--border-2);border-radius:8px;padding:2px}
+.org-zoom-controls .btn{min-width:28px;height:28px;padding:0 8px;border:0;background:transparent;box-shadow:none;font-weight:600;color:var(--text)}
+.org-zoom-controls .btn:hover:not(:disabled){background:#fff}
+.org-zoom-controls .btn:disabled{opacity:.35;cursor:not-allowed}
+.org-zoom-controls .org-zoom-pct{min-width:50px;font-variant-numeric:tabular-nums;font-weight:500;font-size:12px}
+.org-ctrl-sep{width:1px;height:18px;background:var(--border-2);margin:0 2px}
+.org-top-scroll{width:100%;overflow-x:auto;overflow-y:hidden;height:14px;margin-bottom:4px;scrollbar-width:auto}
+.org-top-scroll>div{height:1px}
+.org-scroll{width:100%;max-width:100%;overflow:auto;max-height:65vh;min-height:280px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--page);position:relative;scrollbar-width:auto;cursor:grab}
+.org-scroll.is-panning{cursor:grabbing;user-select:none}
+.org-stage{position:relative;margin:0 auto}
+.org-canvas{display:inline-block;width:max-content;padding:18px;transform-origin:top left}
 .org,.org ul{list-style:none;margin:0;padding:0;display:flex;justify-content:center}
 .org ul{padding-top:22px;position:relative}
 .org li{position:relative;padding:22px 8px 0;display:flex;flex-direction:column;align-items:center}
@@ -74,7 +86,7 @@ h1{font-size:22px} h2{font-size:17px} h3{font-size:15px}
 .org ul>li:only-child::before{border-top:0}
 .org ul>li:only-child::after{display:none}
 .org-box{width:250px;background:#fff;border:1px solid var(--border-2);border-top:4px solid var(--sky);border-radius:10px;padding:10px 12px;
-  box-shadow:var(--shadow);font-size:13px;position:relative;z-index:1}
+  box-shadow:var(--shadow);font-size:13px;position:relative;z-index:1;cursor:default}
 .org-box.org-top{border-top-color:var(--blue)}
 .org-box.drop-on{outline:3px dashed var(--blue-2);background:#f0f6ff}
 .org-head b{display:block;font-size:14px}

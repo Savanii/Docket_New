@@ -151,8 +151,12 @@ def _get(req_id):
     return db.session.get(GuestRequest, req_id) or abort(404)
 
 
-def _desk():
-    return holders(CODE, "desk")
+def _req_site_id(req):
+    return req.site_id or (req.applicant.site_id if req.applicant else None)
+
+
+def _desk(site_id=None):
+    return holders(CODE, "desk", site_id=site_id)
 
 
 def _link(req):
@@ -241,14 +245,23 @@ def on_approval(ref_id, outcome, actor, remarks):
            cc_people=hierarchy, include_link_in_email=False, html_body=applicant_html)
 
     if outcome == "approved":
+        from flask import has_request_context
         first_arr_appr = req.first_arrival.strftime('%d %b %Y %H:%M') if req.first_arrival else '-'
+        base_url = (request.host_url if has_request_context()
+                    else (current_app.config.get("BASE_URL") or "http://localhost:5050")).rstrip("/")
+        target_site_id = _req_site_id(req)
+        desk_path = url_for("guest_house.desk", site_id=target_site_id) if target_site_id else url_for("guest_house.desk")
+        desk_url = f"{base_url}{desk_path}"
+        site_obj = req.site or (req.applicant.site if req.applicant else None)
+        site_suffix = f" ({site_obj.name})" if site_obj else ""
         desk_body = (
             f"Dear Administration Desk,\n\n"
             f"Guest requisition {req.req_no} has been approved.\n\n"
             f"Applicant: {req.applicant.name} ({req.department or '-'})\n"
             f"First Arrival: {first_arr_appr}\n"
             f"Guests: {len(req.guests)}\n\n"
-            f"Please proceed with the arrangements in One Nest.\n\n"
+            f"Please proceed with the arrangements in One Nest{site_suffix}:\n"
+            f"{desk_url}\n\n"
             f"Best regards,\nAdmin"
         )
         desk_html = (
@@ -279,13 +292,16 @@ def on_approval(ref_id, outcome, actor, remarks):
             f'</tr>'
             f'</tbody>'
             f'</table>'
-            f'<p style="margin: 14px 0;">Please proceed with the arrangements in One Nest.</p>'
+            f'<p style="margin: 14px 0;">Please proceed with the arrangements in One Nest{site_suffix}:</p>'
+            f'<p style="margin: 14px 0;">'
+            f'<a href="{desk_url}" style="display: inline-block; background: #1565c0; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-weight: 600; font-size: 14px;">Open Admin Desk{site_suffix}</a>'
+            f'</p>'
+            f'<p style="margin: 0 0 14px 0; font-size: 12.5px; color: #475569;">Direct link: <a href="{desk_url}" style="color: #1565c0;">{desk_url}</a></p>'
             f'<p style="margin: 16px 0 0 0;">Best regards,<br>Admin</p>'
             f'</div>'
         )
-        notify(_desk(), CODE, req.id, f"{req.req_no} approved - arrangement needed",
-               url_for("guest_house.arrange", req_id=req.id),
-               desk_body, kind="action", include_link_in_email=False, html_body=desk_html)
+        notify(_desk(site_id=target_site_id), CODE, req.id, f"{req.req_no} approved - arrangement needed",
+               desk_path, desk_body, kind="action", include_link_in_email=False, html_body=desk_html)
 
 
 # ------------------------------------------------------------------ pages
@@ -562,7 +578,7 @@ def _submit(req, is_resubmit):
         f'<p style="margin: 16px 0 0 0;">Best regards,<br>Admin</p>'
         f'</div>'
     )
-    notify(_desk(), CODE, req.id, f"New request {req.req_no} has come, please check", _link(req),
+    notify(_desk(site_id=_req_site_id(req)), CODE, req.id, f"New request {req.req_no} has come, please check", _link(req),
            desk_body, kind="update", include_link_in_email=False, html_body=desk_html)
 
     # Acknowledge to requester
@@ -785,7 +801,7 @@ def cancel_request(req_id):
     body = (f"Cancelled by {g.user.name}. Reason: {reason}\n"
             + (f"Cancel hotel bookings at: {', '.join(sorted(hotels))}\n" if hotels else "")
             + ("Release / cancel vehicle trips and hired vehicles." if req.trips else ""))
-    people = (_desk() if was_booked else []) + [req.applicant]
+    people = (_desk(site_id=_req_site_id(req)) if was_booked else []) + [req.applicant]
     notify([p for p in people if p.employee_id != g.user.employee_id], CODE, req.id, f"{req.req_no} cancelled",
            _link(req), body)
     db.session.commit()
@@ -1269,7 +1285,7 @@ def _execute_arrangement_approval(req, actor, remarks=""):
            cc_people=hierarchy, include_link_in_email=False, html_body=html_details)
 
     # 2. Send to Admin Department (_desk())
-    admin_dept = [e for e in _desk() if e.employee_id != req.applicant_id]
+    admin_dept = [e for e in _desk(site_id=_req_site_id(req)) if e.employee_id != req.applicant_id]
     if admin_dept:
         notify(admin_dept, CODE, req.id, subject_title, _link(req), details,
                include_link_in_email=False, html_body=html_details)
@@ -1347,7 +1363,7 @@ def _execute_arrangement_rejection(req, actor, remarks=""):
         + f"Please review and revise the arrangements in One Nest.\n\n"
         f"Best regards,\nAdmin"
     )
-    notify(_desk(), CODE, req.id, f"{req.req_no}: arrangement returned by Admin Head",
+    notify(_desk(site_id=_req_site_id(req)), CODE, req.id, f"{req.req_no}: arrangement returned by Admin Head",
            url_for("guest_house.arrange", req_id=req.id), desk_body, kind="action")
 
     db.session.commit()
