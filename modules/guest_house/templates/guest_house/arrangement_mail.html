@@ -204,7 +204,8 @@
           <td style="border: 2px solid #000000; padding: 6px 8px; font-weight: bold;">TICKETS</td>
           <td style="border: 2px solid #000000; padding: 6px 8px;">{{ 'YES' if req.need_ticket else 'NO' }}</td>
           <td style="border: 2px solid #000000; padding: 6px 8px;">{{ req.clean_ticket_note or '' }}</td>
-          <td style="border: 2px solid #000000; padding: 6px 8px; white-space: pre-line;">{{ req.clean_ticket_arrangement or req.ticket_arrangement or '' }}</td>
+          <td style="border: 2px solid #000000; padding: 6px 8px; white-space: pre-line;">{{ req.clean_ticket_arrangement or req.ticket_arrangement or '' }}{% if req.all_arranged_ticket_files %}
+📎 Attached Ticket(s): {% for tf in req.all_arranged_ticket_files %}{{ tf.name }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</td>
         </tr>
 
         {% if req.desk_remarks %}

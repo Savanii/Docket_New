@@ -347,6 +347,18 @@ class GuestRequest(db.Model):
         return re.sub(r"<!--TICKET_ARR_DATA:.*?-->", "", self.ticket_arrangement, flags=re.S).strip()
 
     @property
+    def onward_ticket_files(self):
+        return list(self.ticket_arr_data.get("onward_files") or [])
+
+    @property
+    def return_ticket_files(self):
+        return list(self.ticket_arr_data.get("return_files") or [])
+
+    @property
+    def all_arranged_ticket_files(self):
+        return self.onward_ticket_files + self.return_ticket_files
+
+    @property
     def clean_ticket_note(self):
         if not self.ticket_note:
             return ""

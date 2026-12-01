@@ -130,10 +130,11 @@
             <td>{{ req.food_arrangement }}</td>
           </tr>
           {% endif %}
-          {% if req.ticket_arrangement %}
+          {% if req.clean_ticket_arrangement or req.all_arranged_ticket_files %}
           <tr>
             <td>Ticket Arrangement:</td>
-            <td>{{ req.ticket_arrangement }}</td>
+            <td style="white-space: pre-line;">{{ req.clean_ticket_arrangement or '' }}{% if req.all_arranged_ticket_files %}
+Attached Ticket(s): {{ req.all_arranged_ticket_files|map(attribute='name')|join(', ') }}{% endif %}</td>
           </tr>
           {% endif %}
           {% if req.trips %}

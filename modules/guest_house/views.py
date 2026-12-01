@@ -1209,6 +1209,41 @@ def verify_arrangement_action_token(token, max_age=86400 * 14):
     return req, actor, data.get("action")
 
 
+def _save_desk_ticket_files(file_list, prefix):
+    from werkzeug.utils import secure_filename
+    import uuid
+    upload_dir = Path(current_app.instance_path) / "uploads" / "tickets"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for fobj in (file_list or []):
+        if not fobj or not fobj.filename:
+            continue
+        orig_name = Path(fobj.filename).name
+        safe_name = secure_filename(orig_name) or "ticket.pdf"
+        unique_name = f"{prefix}_{uuid.uuid4().hex[:8]}_{safe_name}"
+        fobj.save(upload_dir / unique_name)
+        saved.append({"file": unique_name, "name": orig_name})
+    return saved
+
+
+def _ticket_attachments_for_request(req):
+    upload_dir = Path(current_app.instance_path) / "uploads" / "tickets"
+    seen = set()
+    attachments = []
+    for item in req.all_arranged_ticket_files:
+        fname = item.get("file") if isinstance(item, dict) else item
+        if not fname or fname in seen:
+            continue
+        seen.add(fname)
+        fpath = upload_dir / fname
+        if fpath.is_file():
+            attachments.append({
+                "path": fpath,
+                "filename": (item.get("name") if isinstance(item, dict) else None) or fname,
+            })
+    return attachments
+
+
 def _send_arrangement_approval_request(req):
     admin_heads = _get_admin_heads(req)
     if not admin_heads:
@@ -1223,6 +1258,7 @@ def _send_arrangement_approval_request(req):
 
     view_url = f"{base_url}{_link(req)}"
     mail_ctx = _build_arrangement_email_context(req)
+    ticket_attachments = _ticket_attachments_for_request(req)
 
     for person in admin_heads:
         db.session.add(Notification(
@@ -1262,7 +1298,10 @@ def _send_arrangement_approval_request(req):
             f"Or review full details in One Nest:\n{view_url}\n\n"
             f"Best regards,\nOne Nest Administration"
         )
-        send_mail([person.email], f"[One Nest] Arrangement Approval Needed: {req.req_no}", plain_text, html_body=html_body)
+        mail_kw = {"html_body": html_body}
+        if ticket_attachments:
+            mail_kw["attachments"] = ticket_attachments
+        send_mail([person.email], f"[One Nest] Arrangement Approval Needed: {req.req_no}", plain_text, **mail_kw)
 
 
 def _execute_arrangement_approval(req, actor, remarks=""):
@@ -1278,23 +1317,27 @@ def _execute_arrangement_approval(req, actor, remarks=""):
     mail_ctx = _build_arrangement_email_context(req)
     html_details = render_template("guest_house/arrangement_mail.html", **mail_ctx)
     details = render_template("guest_house/arrangement_mail.txt", req=req)
+    ticket_attachments = _ticket_attachments_for_request(req)
 
     # 1. Send to Requester (and CC hierarchy)
     hierarchy = get_applicant_hierarchy(req)
     notify([req.applicant], CODE, req.id, subject_title, _link(req), details,
-           cc_people=hierarchy, include_link_in_email=False, html_body=html_details)
+           cc_people=hierarchy, include_link_in_email=False, html_body=html_details, attachments=ticket_attachments)
 
     # 2. Send to Admin Department (_desk())
     admin_dept = [e for e in _desk(site_id=_req_site_id(req)) if e.employee_id != req.applicant_id]
     if admin_dept:
         notify(admin_dept, CODE, req.id, subject_title, _link(req), details,
-               include_link_in_email=False, html_body=html_details)
+               include_link_in_email=False, html_body=html_details, attachments=ticket_attachments)
 
     # 3. Send to Guest(s) using their email from the request
     guest_emails = [x.email.strip() for x in req.guests if x.email and '@' in x.email and '.' in x.email.split('@')[-1]]
     if guest_emails:
         unique_guest_emails = list(dict.fromkeys(guest_emails))
-        send_mail(unique_guest_emails, subject_title, details, html_body=html_details)
+        guest_kw = {"html_body": html_details}
+        if ticket_attachments:
+            guest_kw["attachments"] = ticket_attachments
+        send_mail(unique_guest_emails, subject_title, details, **guest_kw)
 
     # 4. Notify Reception (receives email on EVERY confirmed arrangement for this site)
     reception_emails = holder_emails(CODE, "reception", site_id=req.site_id)
@@ -1520,10 +1563,47 @@ def _read_arrangement(req):
         return _read_arrangement_fields(req)
 
 
+def _merge_ticket_files(existing, pending_raw_list, removed_set):
+    upload_dir = Path(current_app.instance_path) / "uploads" / "tickets"
+    merged, seen = [], set()
+    for item in (existing or []):
+        fname = item.get("file") if isinstance(item, dict) else item
+        if fname and fname not in removed_set and fname not in seen:
+            seen.add(fname)
+            merged.append(item if isinstance(item, dict) else {"file": fname, "name": fname})
+    for raw in (pending_raw_list or []):
+        try:
+            item = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(item, dict):
+            continue
+        fname = item.get("file") or ""
+        if not fname or Path(fname).name != fname or fname in removed_set or fname in seen:
+            continue
+        if (upload_dir / fname).is_file():
+            seen.add(fname)
+            merged.append({"file": fname, "name": item.get("name") or fname})
+    return merged
+
+
 def _read_arrangement_fields(req):
     f = request.form
     errors = []
     req.food_arrangement = f.get("food_arrangement", "").strip()
+
+    prev_arr_data = dict(req.ticket_arr_data)
+    remove_onward = set(f.getlist("remove_onward_file"))
+    remove_return = set(f.getlist("remove_return_file"))
+    onward_files = _merge_ticket_files(prev_arr_data.get("onward_files"), f.getlist("pending_onward_files"), remove_onward)
+    return_files = _merge_ticket_files(prev_arr_data.get("return_files"), f.getlist("pending_return_files"), remove_return)
+
+    if request.files:
+        onward_files.extend(_save_desk_ticket_files(
+            request.files.getlist("onward_ticket_file") + request.files.getlist("ticket_file"), "desk_onw"
+        ))
+        return_files.extend(_save_desk_ticket_files(request.files.getlist("return_ticket_file"), "desk_ret"))
+
     if req.is_two_way_ticket or "onward_ticket_arrangement" in f:
         onward = f.get("onward_ticket_arrangement", "").strip()
         ret = f.get("return_ticket_arrangement", "").strip()
@@ -1531,7 +1611,7 @@ def _read_arrangement_fields(req):
         ret_to = f.get("ticket_ret_to", "").strip() or req.ticket_data.get("return_to") or req.ticket_data.get("from") or ""
         ret_date = f.get("ticket_ret_date", "").strip() or req.ticket_data.get("return_date") or ""
 
-        if not onward and not ret and f.get("ticket_arrangement"):
+        if not onward and not ret and not onward_files and not return_files and f.get("ticket_arrangement"):
             req.ticket_arrangement = f.get("ticket_arrangement", "").strip()
         else:
             t_from = req.ticket_data.get("from") or "Origin"
@@ -1539,15 +1619,17 @@ def _read_arrangement_fields(req):
             t_date = req.ticket_data.get("travel_date") or ""
 
             lines = []
-            if onward:
-                lines.append(f"Onward ({t_from} → {t_to}{' on ' + t_date if t_date else ''}): {onward}")
+            onw_text = onward or ("Ticket uploaded (see attachment)" if onward_files else "")
+            if onw_text:
+                lines.append(f"Onward ({t_from} → {t_to}{' on ' + t_date if t_date else ''}): {onw_text}")
             else:
                 lines.append(f"Onward ({t_from} → {t_to}{' on ' + t_date if t_date else ''}):")
 
             ret_route = f"{ret_from} → {ret_to}" if (ret_from or ret_to) else "Return"
             ret_date_str = f" on {ret_date}" if ret_date else ""
-            if ret:
-                lines.append(f"Return ({ret_route}{ret_date_str}): {ret}")
+            ret_text = ret or ("Ticket uploaded (see attachment)" if return_files else "")
+            if ret_text:
+                lines.append(f"Return ({ret_route}{ret_date_str}): {ret_text}")
                 ret_status = "arranged"
             else:
                 lines.append(f"Return ({ret_route}{ret_date_str}): Open (Pending return booking)")
@@ -1560,6 +1642,8 @@ def _read_arrangement_fields(req):
                 "return_from": ret_from,
                 "return_to": ret_to,
                 "return_date": ret_date,
+                "onward_files": onward_files,
+                "return_files": return_files,
             }
             lines.append(f"<!--TICKET_ARR_DATA:{json.dumps(arr_data)}-->")
             req.ticket_arrangement = "\n".join(lines).strip()
@@ -1581,7 +1665,16 @@ def _read_arrangement_fields(req):
                 except Exception:
                     pass
     else:
-        req.ticket_arrangement = f.get("ticket_arrangement", "").strip()
+        one_way_text = f.get("ticket_arrangement", "").strip()
+        if onward_files:
+            display_text = one_way_text or "Ticket uploaded (see attachment)"
+            arr_data = {
+                "onward": one_way_text,
+                "onward_files": onward_files,
+            }
+            req.ticket_arrangement = f"{display_text}\n<!--TICKET_ARR_DATA:{json.dumps(arr_data)}-->"
+        else:
+            req.ticket_arrangement = one_way_text
     req.desk_remarks = f.get("desk_remarks", "").strip()
     if "expenses_by" in f:
         valid_expenses = set(get_expenses_by())
@@ -1697,11 +1790,11 @@ def _missing_for_finalize(req):
                 m_on = re.search(r"Onward(?:\s*\(.*?\))?:\s*([^\n]+)", req.ticket_arrangement or "")
                 if m_on and m_on.group(1).strip():
                     onward = m_on.group(1).strip()
-            if not onward:
-                errors.append("Ticket was requested - fill the onward ticket arrangement.")
+            if not onward and not arr_data.get("onward_files"):
+                errors.append("Ticket was requested - fill the onward ticket arrangement or upload the ticket.")
         else:
-            if not req.ticket_arrangement:
-                errors.append("Ticket was requested - fill the ticket arrangement.")
+            if not req.clean_ticket_arrangement and not req.all_arranged_ticket_files:
+                errors.append("Ticket was requested - fill the ticket arrangement or upload the ticket.")
     return errors
 
 

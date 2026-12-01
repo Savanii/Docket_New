@@ -44,7 +44,7 @@
   </tr>
 {% endmacro %}
 {% block page %}
-<form method="post" class="stack">
+<form method="post" enctype="multipart/form-data" class="stack">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <section class="card">
     <div class="card-head"><h2>Stay - per guest</h2>
@@ -180,6 +180,25 @@
               Onward Booking Details <span style="color:#dc2626;">*</span>
             </label>
             <textarea id="onward_ticket_arrangement" name="onward_ticket_arrangement" rows="3" placeholder="Flight / Train no., PNR, Departure time, Seat, Fare…" style="width:100%;box-sizing:border-box;font-size:13px;">{{ arr_data.get('onward') or (req.clean_ticket_arrangement if not arr_data else '') }}</textarea>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;">
+              <label for="onward_ticket_file" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">
+                📎 Upload Onward Ticket(s) <span class="muted small" style="font-weight:normal">(sent in email to user)</span>
+              </label>
+              <input type="file" id="onward_ticket_file" name="onward_ticket_file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" style="font-size:12px;width:100%;">
+              {% if req.onward_ticket_files %}
+                <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+                  {% for tf in req.onward_ticket_files %}
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:4px 8px;font-size:12px;">
+                      <input type="hidden" name="pending_onward_files" value="{{ tf|tojson|forceescape }}">
+                      <a href="{{ url_for('guest_house.download_ticket', filename=tf.file) }}" target="_blank" style="color:#1d4ed8;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="Download {{ tf.name }}">📄 {{ tf.name }}</a>
+                      <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:11px;color:#b91c1c;cursor:pointer;white-space:nowrap;">
+                        <input type="checkbox" name="remove_onward_file" value="{{ tf.file }}"> Remove
+                      </label>
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </div>
           </div>
 
           <!-- Return Journey: Open until filled by Admin -->
@@ -209,16 +228,56 @@
               Return Booking Details <span style="font-size:11px;color:#64748b;font-weight:normal;">(Leave blank if return is pending/open)</span>
             </label>
             <textarea id="return_ticket_arrangement" name="return_ticket_arrangement" rows="3" placeholder="Leave empty if return journey is not booked yet (will remain OPEN)..." style="width:100%;box-sizing:border-box;font-size:13px;">{{ arr_data.get('return') or '' }}</textarea>
-            <div class="help" style="font-size:11px;margin-top:4px;color:#64748b;">
+            <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;">
+              <label for="return_ticket_file" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">
+                📎 Upload Return Ticket(s) <span class="muted small" style="font-weight:normal">(sent in email to user)</span>
+              </label>
+              <input type="file" id="return_ticket_file" name="return_ticket_file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" style="font-size:12px;width:100%;">
+              {% if req.return_ticket_files %}
+                <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+                  {% for tf in req.return_ticket_files %}
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:4px;padding:4px 8px;font-size:12px;">
+                      <input type="hidden" name="pending_return_files" value="{{ tf|tojson|forceescape }}">
+                      <a href="{{ url_for('guest_house.download_ticket', filename=tf.file) }}" target="_blank" style="color:#15803d;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="Download {{ tf.name }}">📄 {{ tf.name }}</a>
+                      <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:11px;color:#b91c1c;cursor:pointer;white-space:nowrap;">
+                        <input type="checkbox" name="remove_return_file" value="{{ tf.file }}"> Remove
+                      </label>
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </div>
+            <div class="help" style="font-size:11px;margin-top:6px;color:#64748b;">
               If return booking is not ready, you can finalize now. Return will show as <b>Open</b> and can be arranged anytime later.
             </div>
           </div>
         </div>
       </div>
     {% else %}
+      {% set arr_data = req.ticket_arr_data %}
       <div class="field"><label for="ticket_arrangement">Ticket arrangement</label>
         <div class="help" style="margin:-2px 0 4px;white-space:pre-line">Asked: {{ yn(req.need_ticket) }}{% if req.clean_ticket_note %} - “{{ req.clean_ticket_note }}”{% endif %}</div>
-        <textarea id="ticket_arrangement" name="ticket_arrangement" rows="3" placeholder="PNR / flight no., timings, fare…">{{ req.clean_ticket_arrangement or req.ticket_arrangement or '' }}</textarea></div>
+        <textarea id="ticket_arrangement" name="ticket_arrangement" rows="3" placeholder="PNR / flight no., timings, fare…">{{ arr_data.get('onward') if arr_data and 'onward' in arr_data else (req.clean_ticket_arrangement or '') }}</textarea>
+        <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+          <label for="ticket_file" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">
+            📎 Upload Travel Ticket(s) <span class="muted small" style="font-weight:normal">(sent in email to user)</span>
+          </label>
+          <input type="file" id="ticket_file" name="ticket_file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" style="font-size:12px;width:100%;">
+          {% if req.onward_ticket_files %}
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+              {% for tf in req.onward_ticket_files %}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:4px 8px;font-size:12px;">
+                  <input type="hidden" name="pending_onward_files" value="{{ tf|tojson|forceescape }}">
+                  <a href="{{ url_for('guest_house.download_ticket', filename=tf.file) }}" target="_blank" style="color:#1d4ed8;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="Download {{ tf.name }}">📄 {{ tf.name }}</a>
+                  <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:11px;color:#b91c1c;cursor:pointer;white-space:nowrap;">
+                    <input type="checkbox" name="remove_onward_file" value="{{ tf.file }}"> Remove
+                  </label>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
     {% endif %}
     <div class="field span2"><label for="desk_remarks">Desk remarks</label><textarea id="desk_remarks" name="desk_remarks" rows="2">{{ req.desk_remarks or '' }}</textarea></div>
   </section>
