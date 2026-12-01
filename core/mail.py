@@ -1,6 +1,8 @@
+import mimetypes
 import smtplib
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr, getaddresses
+from pathlib import Path
 
 from flask import current_app
 
@@ -31,7 +33,7 @@ def _format_target(target):
     return formataddr((name, email)) if name else email
 
 
-def send_mail(to, subject, body, cc=None, html_body=None):
+def send_mail(to, subject, body, cc=None, html_body=None, attachments=None):
     """Best effort. Returns True when handed to SMTP. Without SMTP_SERVER mail is only logged."""
     to_formatted = []
     for item in (to or []):
@@ -69,6 +71,27 @@ def send_mail(to, subject, body, cc=None, html_body=None):
     msg.set_content(body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
+
+    for att in (attachments or []):
+        try:
+            if isinstance(att, dict):
+                fpath = Path(att["path"])
+                fname = att.get("filename") or fpath.name
+                data = att.get("data") if "data" in att else fpath.read_bytes()
+            elif isinstance(att, (tuple, list)) and len(att) == 2:
+                fname, src = att
+                data = src if isinstance(src, (bytes, bytearray)) else Path(src).read_bytes()
+            else:
+                fpath = Path(att)
+                fname = fpath.name
+                data = fpath.read_bytes()
+            ctype, encoding = mimetypes.guess_type(fname)
+            if ctype is None or encoding is not None:
+                ctype = "application/octet-stream"
+            maintype, subtype = ctype.split("/", 1)
+            msg.add_attachment(bytes(data), maintype=maintype, subtype=subtype, filename=fname)
+        except Exception:
+            current_app.logger.exception("Failed to attach file %s", att)
 
     # Extract unique envelope addresses (RCPT TO) so SMTP server never complains about duplicates
     all_headers = msg.get_all("To", []) + msg.get_all("Cc", [])

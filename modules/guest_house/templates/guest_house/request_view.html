@@ -256,7 +256,21 @@
               <td>
                 {% if req.clean_ticket_arrangement or req.ticket_arrangement %}
                   <div style="white-space: pre-line; line-height: 1.5; font-size: 13px;">{{ req.clean_ticket_arrangement or req.ticket_arrangement }}</div>
-                {% else %}
+                {% endif %}
+                {% if req.onward_ticket_files or req.return_ticket_files %}
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                    {% for tf in req.onward_ticket_files %}
+                      <a href="{{ url_for('guest_house.download_ticket', filename=tf.file) }}" target="_blank" class="badge" style="background:#e0f2fe;color:#0369a1;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="Download {{ tf.name }}">
+                        📎 {{ 'Onward: ' if req.is_two_way_ticket else '' }}{{ tf.name }}
+                      </a>
+                    {% endfor %}
+                    {% for tf in req.return_ticket_files %}
+                      <a href="{{ url_for('guest_house.download_ticket', filename=tf.file) }}" target="_blank" class="badge" style="background:#dcfce7;color:#15803d;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="Download {{ tf.name }}">
+                        📎 Return: {{ tf.name }}
+                      </a>
+                    {% endfor %}
+                  </div>
+                {% elif not (req.clean_ticket_arrangement or req.ticket_arrangement) %}
                   -
                 {% endif %}
               </td>

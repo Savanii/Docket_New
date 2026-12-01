@@ -19,7 +19,7 @@ REQUESTED VS. ARRANGED:
   {{ req.clean_vehicle_note }}{% endif %}
 - Food: {{ 'YES' if req.need_food else 'NO' }}{% if req.food_arrangement %} | Arranged: {{ req.food_arrangement }}{% endif %}{% if req.clean_food_note %}
   {{ req.clean_food_note }}{% endif %}
-- Tickets: {{ 'YES' if req.need_ticket else 'NO' }}{% if req.clean_ticket_arrangement %} | Arranged: {{ req.clean_ticket_arrangement }}{% elif req.ticket_arrangement %} | Arranged: {{ req.ticket_arrangement }}{% endif %}
+- Tickets: {{ 'YES' if req.need_ticket else 'NO' }}{% if req.clean_ticket_arrangement %} | Arranged: {{ req.clean_ticket_arrangement }}{% elif req.ticket_arrangement %} | Arranged: {{ req.ticket_arrangement }}{% endif %}{% if req.all_arranged_ticket_files %} | Attached Ticket(s): {{ req.all_arranged_ticket_files|map(attribute='name')|join(', ') }}{% endif %}
 {% if req.desk_remarks %}Desk remarks: {{ req.desk_remarks }}{% endif %}
 
 {% if req.trips %}VEHICLE TRIPS:

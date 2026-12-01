@@ -662,13 +662,14 @@ def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
 
     sent_emails = []
 
-    def fake_send_mail(recipients, subject, plain_body="", html_body=None, sender=None, cc=None):
+    def fake_send_mail(recipients, subject, plain_body="", html_body=None, sender=None, cc=None, attachments=None):
         sent_emails.append({
             "recipients": recipients,
             "subject": subject,
             "plain_body": plain_body,
             "html_body": html_body,
             "cc": cc,
+            "attachments": attachments,
         })
         return True
 
@@ -793,6 +794,168 @@ def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
     assert "gh2.caretaker@test.com" not in all_notified_recipients
     assert "grandone@hotel.com" not in all_notified_recipients
     assert "royaltwo@hotel.com" not in all_notified_recipients
+
+
+def test_admin_ticket_upload_and_email_attachments(app, monkeypatch):
+    """Admin desk can upload travel ticket files for both one-way and two-way journeys,
+       and uploaded tickets are attached to confirmation emails sent to the user and guests."""
+    c = app.test_client()
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, plain_body="", html_body=None, sender=None, cc=None, attachments=None):
+        sent_emails.append({
+            "recipients": recipients,
+            "subject": subject,
+            "plain_body": plain_body,
+            "html_body": html_body,
+            "cc": cc,
+            "attachments": attachments or [],
+        })
+        return True
+
+    import modules.guest_house.views as gh_views
+    import core.notify as core_notify
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
+
+    room_101 = Room.query.filter_by(room_no="101").one()
+
+    import json
+    # --- Case 1: One-way travel ticket upload ---
+    td1 = {"trip_type": "one_way", "mode": "Flight", "from": "Mumbai (BOM)", "to": "Goa (GOI)", "travel_date": "2026-12-10"}
+    tn1 = f"Travel Mode: Flight\nJourney Type: One way\n<!--TICKET_DATA:{json.dumps(td1)}-->\n<!--TRAVEL_MODE:Flight-->"
+    res1 = submit(as_user(c, "1007"), guests=1, need_guest_house="1", need_hotel="0",
+                  need_vehicle="0", need_food="0", need_ticket="1", travel_mode="Flight", ticket_note=tn1,
+                  g_email=["guest.oneway@example.com"],
+                  g_age=["30"], g_aadhaar=[(io.BytesIO(b"%PDF-1.4 aadhaar"), "aadhaar.pdf")])
+    assert res1.status_code == 302
+    req1 = latest()
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req1.id)
+    req1 = latest()
+    assert req1.status == "approved"
+
+    desk = as_user(c, "1004")
+    # Simulate a validation error on first submit (missing stay_type) while uploading ticket_file
+    bad_arr1 = arrange_form(req1, [room_101])
+    bad_arr1.pop(f"g{req1.guests[0].id}_stay_type", None)
+    bad_arr1.pop(f"g{req1.guests[0].id}_room_id", None)
+    bad_arr1["ticket_arrangement"] = "Air India AI-661 PNR: ONEWAY1"
+    bad_arr1["ticket_file"] = (io.BytesIO(b"%PDF-1.4 oneway ticket"), "oneway_boarding.pdf")
+    res_bad = desk.post(f"/apps/guest_house/requests/{req1.id}/arrange",
+                        data=bad_arr1, content_type="multipart/form-data")
+    assert res_bad.status_code == 200
+    bad_html = res_bad.get_data(as_text=True)
+    assert 'name="pending_onward_files"' in bad_html
+    import re, html as html_mod
+    m_pend = re.search(r'name="pending_onward_files"\s+value="([^"]+)"', bad_html)
+    assert m_pend
+    pending_json = html_mod.unescape(m_pend.group(1))
+
+    # Resubmit after fixing validation error WITHOUT re-uploading the file
+    arr1 = arrange_form(req1, [room_101])
+    arr1["ticket_arrangement"] = "Air India AI-661 PNR: ONEWAY1"
+    arr1["pending_onward_files"] = pending_json
+    res_arr1 = desk.post(f"/apps/guest_house/requests/{req1.id}/arrange",
+                         data=arr1, content_type="multipart/form-data")
+    assert res_arr1.status_code == 302
+    req1 = latest()
+    assert req1.status == "arranged_pending"
+    assert len(req1.onward_ticket_files) == 1
+    assert req1.onward_ticket_files[0]["name"] == "oneway_boarding.pdf"
+
+    # Admin Head approves -> check attachments in confirmation mail to requester and guest
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req1.id}/arrangement-decide", data={"action": "approve"})
+    req1 = latest()
+    assert req1.status == "arranged"
+
+    conf_mails = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert len(conf_mails) >= 2
+    for m in conf_mails:
+        att_names = [a["filename"] for a in m["attachments"]]
+        assert "oneway_boarding.pdf" in att_names
+
+    # --- Case 2: Two-way travel ticket upload (onward first, return later) ---
+    td2 = {"trip_type": "two_way", "mode": "Flight", "from": "Mumbai (BOM)", "to": "Goa (GOI)",
+           "travel_date": "2026-12-12", "return_from": "", "return_to": "", "return_date": ""}
+    tn2 = f"Travel Mode: Flight\nJourney Type: Two way (Round trip)\n<!--TICKET_DATA:{json.dumps(td2)}-->\n<!--TRAVEL_MODE:Flight-->"
+    res2 = submit(as_user(c, "1007"), guests=1, start=10, end=12, need_guest_house="1", need_hotel="0",
+                  need_vehicle="0", need_food="0", need_ticket="1", travel_mode="Flight", ticket_note=tn2,
+                  g_email=["guest.twoway@example.com"],
+                  g_age=["32"], g_aadhaar=[(io.BytesIO(b"%PDF-1.4 aadhaar"), "aadhaar2.pdf")])
+    assert res2.status_code == 302
+    req2 = latest()
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req2.id)
+    req2 = latest()
+    assert req2.status == "approved"
+
+    arr2 = arrange_form(req2, [room_101])
+    arr2.update({
+        "onward_ticket_arrangement": "IndiGo 6E-204 PNR: ONW222",
+        "return_ticket_arrangement": "",
+        "onward_ticket_file": (io.BytesIO(b"%PDF-1.4 onward pdf"), "onward_ticket.pdf"),
+    })
+    res_arr2 = desk.post(f"/apps/guest_house/requests/{req2.id}/arrange",
+                         data=arr2, content_type="multipart/form-data")
+    assert res_arr2.status_code == 302
+    req2 = latest()
+    assert len(req2.onward_ticket_files) == 1
+    assert len(req2.return_ticket_files) == 0
+
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req2.id}/arrangement-decide", data={"action": "approve"})
+    req2 = latest()
+    assert req2.status == "arranged"
+    conf2_v1 = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert conf2_v1
+    assert [a["filename"] for a in conf2_v1[0]["attachments"]] == ["onward_ticket.pdf"]
+
+    # Later Admin uploads the return ticket too
+    arr2_ret = arrange_form(req2, [room_101])
+    arr2_ret.update({
+        "onward_ticket_arrangement": "IndiGo 6E-204 PNR: ONW222",
+        "return_ticket_arrangement": "IndiGo 6E-509 PNR: RET555",
+        "ticket_ret_from": "Goa (GOI)",
+        "ticket_ret_to": "Mumbai (BOM)",
+        "ticket_ret_date": "2026-12-15",
+        "return_ticket_file": (io.BytesIO(b"%PDF-1.4 return pdf"), "return_ticket.pdf"),
+    })
+    res_arr2_ret = desk.post(f"/apps/guest_house/requests/{req2.id}/arrange",
+                             data=arr2_ret, content_type="multipart/form-data")
+    assert res_arr2_ret.status_code == 302
+    req2 = latest()
+    assert len(req2.onward_ticket_files) == 1
+    assert len(req2.return_ticket_files) == 1
+
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req2.id}/arrangement-decide", data={"action": "approve"})
+    req2 = latest()
+    assert req2.status == "arranged"
+    conf2_v2 = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert conf2_v2
+    att2_names = [a["filename"] for a in conf2_v2[0]["attachments"]]
+    assert "onward_ticket.pdf" in att2_names and "return_ticket.pdf" in att2_names
+
+    # Verify core.mail.send_mail attaches files properly onto EmailMessage when SMTP is invoked
+    from core.mail import send_mail as real_send_mail
+    captured_msgs = []
+
+    class DummySMTP:
+        def __init__(self, *a, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def send_message(self, msg, to_addrs=None): captured_msgs.append(msg)
+
+    import smtplib
+    monkeypatch.setattr(smtplib, "SMTP", DummySMTP)
+    app.config["SMTP_SERVER"] = "smtp.example.com"
+    ok = real_send_mail(["user@example.com"], "Tickets", "Attached", html_body="<p>Attached</p>",
+                        attachments=conf2_v2[0]["attachments"])
+    assert ok and len(captured_msgs) == 1
+    attached_filenames = [part.get_filename() for part in captured_msgs[0].iter_attachments()]
+    assert "onward_ticket.pdf" in attached_filenames and "return_ticket.pdf" in attached_filenames
 
 
 
