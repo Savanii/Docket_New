@@ -117,7 +117,10 @@ def password_login():
 
 @bp.get("/logout")
 def logout():
+    nxt = request.args.get("next")
     session.clear()
+    if nxt and nxt.startswith("/") and not nxt.startswith("//"):
+        return redirect(url_for("auth.login", next=nxt))
     return redirect(url_for("auth.login"))
 
 

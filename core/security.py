@@ -2,7 +2,7 @@ import hmac
 import secrets
 from functools import wraps
 
-from flask import abort, current_app, flash, g, redirect, request, session, url_for
+from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from core.db import db
 from core.models import Employee
@@ -41,6 +41,18 @@ def init_app(app):
             else:
                 g.site = g.user.site or Site.query.filter_by(is_active=True).first()
             g.site_id = g.site.id if g.site else None
+
+            req_sid = request.args.get("site_id", type=int) if request.method == "GET" else None
+            if req_sid and request.endpoint in ("guest_house.desk", "guest_house.arrange", "guest_house.request_view"):
+                target_site = db.session.get(Site, req_sid)
+                if target_site and target_site.is_active:
+                    from core.access import can
+                    if (g.user.is_superadmin or g.user.site_id == target_site.id
+                            or can(g.user, "guest_house", "desk", site_id=target_site.id)
+                            or can(g.user, "guest_house", "admin", site_id=target_site.id)):
+                        session["active_site_id"] = target_site.id
+                        g.site = target_site
+                        g.site_id = target_site.id
         else:
             g.site = None
             g.site_id = None
@@ -71,6 +83,12 @@ def init_app(app):
                 "recent_notes": lambda: Notification.query.filter_by(employee_id=user.employee_id)
                 .order_by(Notification.id.desc()).limit(8).all() if user else [],
                 "app_admin_anywhere": lambda: bool(user) and any(can(user, c, "admin") for c in APPS)}
+
+    @app.errorhandler(403)
+    def _forbidden(err):
+        if request.path.startswith("/api/"):
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
+        return render_template("403.html", next_url=request.full_path.rstrip("?")), 403
 
 
 def superadmin_required(view):

@@ -41,6 +41,153 @@
     $$("[data-drag-emp]").forEach(c => c.hidden = q && !c.textContent.toLowerCase().includes(q));
   });
 
+  // Org chart: scroll (left/right + synced top bar), drag-to-pan, and +/- zoom controls.
+  const orgScroll = $("#orgScroll"), orgStage = $("#orgStage"), orgCanvas = $("#orgCanvas");
+  if (orgScroll && orgStage && orgCanvas) {
+    const MIN_ZOOM = 0.3, MAX_ZOOM = 1.6, STEP_ZOOM = 0.1;
+    const zoomKey = "orgZoom:" + location.pathname;
+    const scrollKey = "orgScroll:" + location.pathname;
+    const btnOut = $("#orgZoomOut"), btnIn = $("#orgZoomIn"), btnReset = $("#orgZoomReset"), btnFit = $("#orgZoomFit");
+    const btnLeft = $("#orgScrollLeft"), btnRight = $("#orgScrollRight");
+    const topScroll = $("#orgTopScroll"), topScrollInner = $("#orgTopScrollInner");
+
+    let scale = parseFloat(sessionStorage.getItem(zoomKey) || "1");
+    if (!Number.isFinite(scale) || scale < MIN_ZOOM || scale > MAX_ZOOM) scale = 1;
+    let syncingScroll = false;
+
+    const updateScrollControls = () => {
+      const hasHoriz = orgScroll.scrollWidth > orgScroll.clientWidth + 2;
+      if (topScroll && topScrollInner) {
+        topScroll.hidden = !hasHoriz;
+        topScrollInner.style.width = orgScroll.scrollWidth + "px";
+        if (!syncingScroll) topScroll.scrollLeft = orgScroll.scrollLeft;
+      }
+      if (btnLeft) btnLeft.disabled = !hasHoriz || orgScroll.scrollLeft <= 1;
+      if (btnRight) btnRight.disabled = !hasHoriz || (orgScroll.scrollLeft + orgScroll.clientWidth >= orgScroll.scrollWidth - 1);
+    };
+
+    const syncStage = () => {
+      orgStage.style.width = Math.ceil(orgCanvas.offsetWidth * scale) + "px";
+      orgStage.style.height = Math.ceil(orgCanvas.offsetHeight * scale) + "px";
+      updateScrollControls();
+    };
+
+    const updateButtons = () => {
+      if (btnReset) btnReset.textContent = Math.round(scale * 100) + "%";
+      if (btnOut) btnOut.disabled = scale <= MIN_ZOOM + 0.001;
+      if (btnIn) btnIn.disabled = scale >= MAX_ZOOM - 0.001;
+      updateScrollControls();
+    };
+
+    const setZoom = (nextScale, anchor) => {
+      const clamped = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale)) * 100) / 100;
+      const prevScale = scale;
+      const vpRect = orgScroll.getBoundingClientRect();
+      const ax = anchor ? anchor.clientX : vpRect.left + vpRect.width / 2;
+      const ay = anchor ? anchor.clientY : vpRect.top + vpRect.height / 2;
+      const prevStage = orgStage.getBoundingClientRect();
+      const ux = (ax - prevStage.left) / prevScale;
+      const uy = (ay - prevStage.top) / prevScale;
+
+      scale = clamped;
+      orgCanvas.style.transform = `scale(${scale})`;
+      syncStage();
+      updateButtons();
+      sessionStorage.setItem(zoomKey, String(scale));
+
+      const nextStage = orgStage.getBoundingClientRect();
+      orgScroll.scrollLeft += (ux * scale) - (ax - nextStage.left);
+      orgScroll.scrollTop += (uy * scale) - (ay - nextStage.top);
+      updateScrollControls();
+    };
+
+    orgCanvas.style.transform = `scale(${scale})`;
+    syncStage();
+    updateButtons();
+
+    try {
+      const savedPos = JSON.parse(sessionStorage.getItem(scrollKey) || "null");
+      if (savedPos && typeof savedPos.left === "number") {
+        orgScroll.scrollLeft = savedPos.left;
+        orgScroll.scrollTop = savedPos.top || 0;
+        updateScrollControls();
+      }
+    } catch (_) {}
+
+    window.addEventListener("beforeunload", () => {
+      sessionStorage.setItem(scrollKey, JSON.stringify({ left: orgScroll.scrollLeft, top: orgScroll.scrollTop }));
+    });
+
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(syncStage).observe(orgCanvas);
+      new ResizeObserver(updateScrollControls).observe(orgScroll);
+    }
+    window.addEventListener("resize", updateScrollControls);
+
+    orgScroll.addEventListener("scroll", () => {
+      if (syncingScroll) return;
+      syncingScroll = true;
+      if (topScroll) topScroll.scrollLeft = orgScroll.scrollLeft;
+      updateScrollControls();
+      syncingScroll = false;
+    });
+    topScroll && topScroll.addEventListener("scroll", () => {
+      if (syncingScroll) return;
+      syncingScroll = true;
+      orgScroll.scrollLeft = topScroll.scrollLeft;
+      updateScrollControls();
+      syncingScroll = false;
+    });
+
+    btnLeft && btnLeft.addEventListener("click", () => orgScroll.scrollBy({ left: -Math.max(240, orgScroll.clientWidth * 0.45), behavior: "smooth" }));
+    btnRight && btnRight.addEventListener("click", () => orgScroll.scrollBy({ left: Math.max(240, orgScroll.clientWidth * 0.45), behavior: "smooth" }));
+    btnOut && btnOut.addEventListener("click", () => setZoom(scale - STEP_ZOOM));
+    btnIn && btnIn.addEventListener("click", () => setZoom(scale + STEP_ZOOM));
+    btnReset && btnReset.addEventListener("click", () => setZoom(1));
+    btnFit && btnFit.addEventListener("click", () => {
+      const natW = orgCanvas.offsetWidth, natH = orgCanvas.offsetHeight;
+      if (!natW || !natH) return;
+      const availW = Math.max(200, orgScroll.clientWidth - 4);
+      const availH = Math.max(200, orgScroll.clientHeight - 4);
+      setZoom(Math.min(1, availW / natW, availH / natH));
+      orgScroll.scrollTo({ left: 0, top: 0 });
+    });
+
+    // Ctrl+Wheel zooms; Shift+Wheel (or Wheel when no vertical scroll) scrolls left/right
+    orgScroll.addEventListener("wheel", e => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        setZoom(scale + (e.deltaY < 0 ? STEP_ZOOM : -STEP_ZOOM), e);
+        return;
+      }
+      const hasHoriz = orgScroll.scrollWidth > orgScroll.clientWidth + 2;
+      const noVert = orgScroll.scrollHeight <= orgScroll.clientHeight + 2;
+      if (hasHoriz && (e.shiftKey || (noVert && Math.abs(e.deltaY) > Math.abs(e.deltaX)))) {
+        e.preventDefault();
+        orgScroll.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    // Drag empty background inside orgScroll to pan smoothly left/right/up/down
+    let pan = null;
+    orgScroll.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
+      if (e.target.closest(".org-box, button, a, input, select, textarea, summary, label, form")) return;
+      pan = { x: e.clientX, y: e.clientY, left: orgScroll.scrollLeft, top: orgScroll.scrollTop };
+      orgScroll.classList.add("is-panning");
+    });
+    window.addEventListener("mousemove", e => {
+      if (!pan) return;
+      orgScroll.scrollLeft = pan.left - (e.clientX - pan.x);
+      orgScroll.scrollTop = pan.top - (e.clientY - pan.y);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!pan) return;
+      pan = null;
+      orgScroll.classList.remove("is-panning");
+    });
+  }
+
   // Employee pickers: <input data-emp> gets live suggestions; the value is the employee ID.
   let pickerId = 0;
   function wirePicker(input) {

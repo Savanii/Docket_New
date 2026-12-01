@@ -673,7 +673,9 @@ def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
         return True
 
     import modules.guest_house.views as gh_views
+    import core.notify as core_notify
     monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
 
     site1 = Site.query.filter_by(code="SITE1").first() or Site.query.first()
     site2 = Site.query.filter(Site.id != site1.id).first()
@@ -723,10 +725,39 @@ def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
     db.session.commit()
 
     # Fast forward approvals
+    sent_emails.clear()
     for approver in ("1006", "1005", "1003"):
         decide(as_user(c, approver), req.id)
     req = latest()
     assert req.status == "approved"
+
+    # Verify Admin Desk notification email includes site-specific Admin Desk link
+    desk_mails = [m for m in sent_emails if "approved - arrangement needed" in m["subject"]]
+    assert desk_mails
+    expected_desk_path = f"/apps/guest_house/desk?site_id={site1.id}"
+    assert expected_desk_path in desk_mails[0]["plain_body"]
+    assert expected_desk_path in (desk_mails[0]["html_body"] or "")
+
+    # Verify opening /apps/guest_house/desk?site_id=<id> switches to that site's Admin Desk
+    admin_client = as_user(c, "admin")  # superadmin
+    res_s2 = admin_client.get(f"/apps/guest_house/desk?site_id={site2.id}")
+    assert res_s2.status_code == 200
+    assert site2.name in res_s2.get_data(as_text=True)
+    res_s1 = admin_client.get(f"/apps/guest_house/desk?site_id={site1.id}")
+    assert res_s1.status_code == 200
+    assert site1.name in res_s1.get_data(as_text=True)
+
+    # Also verify a desk user granted desk permission on site2 opens site2's desk via ?site_id=<site2.id>
+    db.session.add(AppGrant(app_code="guest_house", permission="desk", subject_type="employee",
+                            subject_value="1004", site_id=site2.id))
+    db.session.commit()
+    desk_client = as_user(c, "1004")
+    res_d2 = desk_client.get(f"/apps/guest_house/desk?site_id={site2.id}")
+    assert res_d2.status_code == 200
+    assert site2.name in res_d2.get_data(as_text=True)
+    res_d1 = desk_client.get(f"/apps/guest_house/desk?site_id={site1.id}")
+    assert res_d1.status_code == 200
+    assert site1.name in res_d1.get_data(as_text=True)
 
     # Arrange at gh1
     room = Room.query.filter_by(guest_house_id=gh1.id, is_active=True).first()
