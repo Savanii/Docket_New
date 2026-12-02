@@ -434,6 +434,114 @@
 .dot-trip { background: #059669; }
 .dot-hotel { background: #f59e0b; }
 .dot-maint { background: #94a3b8; }
+
+/* DataTables Toolbar, Sort Headers & Pagination */
+.dt-controls-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: #475569;
+}
+.dt-length {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dt-length select {
+  width: auto;
+  height: 30px;
+  padding: 2px 8px;
+  font-size: 12.5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1e293b;
+}
+.dt-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dt-search input {
+  width: 210px;
+  height: 30px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+.dt-controls-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #64748b;
+}
+.dt-paginate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.dt-page-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dt-page-btn:hover:not(:disabled):not(.active) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+.dt-page-btn.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+.dt-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dt-ellipsis {
+  padding: 0 4px;
+  color: #94a3b8;
+}
+th.dt-sortable {
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+th.dt-sortable:hover {
+  background-color: #eef2f7;
+}
+.dt-sort-ind {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 10px;
+  color: #94a3b8;
+  vertical-align: middle;
+}
+th.dt-sort-asc .dt-sort-ind,
+th.dt-sort-desc .dt-sort-ind {
+  color: #0284c7;
+}
 </style>
 
 <!-- 1. Top KPI Summary Cards -->
@@ -916,39 +1024,302 @@ document.querySelectorAll(".desk-tab-link").forEach(btn => {
   }
 })();
 
-// Real-time Search Filter
+// Global Toolbar Search & Vacant / Booked Filter Pills
 const searchInput = document.getElementById("deskSearchInput");
-if (searchInput) {
-  searchInput.addEventListener("input", function() {
-    const q = this.value.trim().toLowerCase();
-    document.querySelectorAll("[data-row-item]").forEach(row => {
-      const text = (row.dataset.searchable || "").toLowerCase() + " " + row.innerText.toLowerCase();
-      row.style.display = (!q || text.includes(q)) ? "" : "none";
+let currentStatusFilter = "all";
+
+// ==============================================================
+// DataTables (Search, Sort, Page Length, Pagination) for all Desk Tables
+// ==============================================================
+const dtInstances = [];
+
+function parseSortValue(rawText) {
+  const s = (rawText || "").replace(/\s+/g, " ").trim();
+  if (!s || s === "-" || s === "—") return { kind: "empty", val: "" };
+
+  // Pure number (e.g. guest count)
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    return { kind: "num", val: parseFloat(s) };
+  }
+
+  // Date like "02 Dec 2026 10:15" (even with badges like "within 24h" / "overstay" or "→ ...")
+  const firstPart = s.split(/→|->/)[0].trim();
+  const dm = firstPart.match(/^(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}(?:\s+\d{1,2}:\d{2})?)/);
+  if (dm) {
+    const ms = Date.parse(dm[1]);
+    if (!Number.isNaN(ms)) return { kind: "num", val: ms };
+  }
+
+  return { kind: "str", val: s.toLowerCase() };
+}
+
+function compareSortValues(a, b, dir) {
+  if (a.kind === "empty" && b.kind === "empty") return 0;
+  if (a.kind === "empty") return 1;
+  if (b.kind === "empty") return -1;
+  if (a.kind === "num" && b.kind === "num") {
+    return (a.val - b.val) * dir;
+  }
+  return String(a.val).localeCompare(String(b.val), undefined, { numeric: true, sensitivity: "base" }) * dir;
+}
+
+function initDeskDataTable(table) {
+  if (table.dataset.dtInit) return null;
+  table.dataset.dtInit = "1";
+
+  const tbody = table.tBodies[0];
+  const thead = table.tHead;
+  if (!tbody || !thead || !thead.rows.length) return null;
+
+  const wrap = table.closest(".desk-table-wrap, .tbl-wrap") || table.parentElement;
+  const allRows = Array.from(tbody.rows);
+  const placeholderRow = allRows.find(r => r.cells.length === 1 && r.querySelector("td.empty"));
+  const dataRows = allRows.filter(r => r !== placeholderRow);
+
+  // Create no-match row for filtered empty results
+  const colCount = thead.rows[0].cells.length || 1;
+  const noMatchRow = document.createElement("tr");
+  noMatchRow.className = "dt-empty-row";
+  noMatchRow.innerHTML = `<td colspan="${colCount}" class="empty">No matching records found.</td>`;
+  noMatchRow.style.display = "none";
+  tbody.appendChild(noMatchRow);
+
+  // Build top controls (Page Length + Search)
+  const topBar = document.createElement("div");
+  topBar.className = "dt-controls-top";
+
+  const lengthDiv = document.createElement("div");
+  lengthDiv.className = "dt-length";
+  const lengthSelect = document.createElement("select");
+  lengthSelect.setAttribute("aria-label", "Entries per page");
+  [[10, "10"], [25, "25"], [50, "50"], [100, "100"], [-1, "All"]].forEach(([val, lbl]) => {
+    const opt = document.createElement("option");
+    opt.value = String(val);
+    opt.textContent = lbl;
+    lengthSelect.appendChild(opt);
+  });
+  lengthDiv.innerHTML = "<span>Show</span>";
+  lengthDiv.appendChild(lengthSelect);
+  lengthDiv.appendChild(document.createTextNode("entries"));
+
+  const searchDiv = document.createElement("div");
+  searchDiv.className = "dt-search";
+  const searchBox = document.createElement("input");
+  searchBox.type = "search";
+  searchBox.placeholder = "Search table...";
+  searchBox.setAttribute("aria-label", "Search table");
+  searchDiv.innerHTML = "<span>Search:</span>";
+  searchDiv.appendChild(searchBox);
+
+  topBar.appendChild(lengthDiv);
+  topBar.appendChild(searchDiv);
+
+  // Build bottom controls (Info + Pagination)
+  const bottomBar = document.createElement("div");
+  bottomBar.className = "dt-controls-bottom";
+  const infoDiv = document.createElement("div");
+  infoDiv.className = "dt-info";
+  const navDiv = document.createElement("div");
+  navDiv.className = "dt-paginate";
+  bottomBar.appendChild(infoDiv);
+  bottomBar.appendChild(navDiv);
+
+  wrap.parentNode.insertBefore(topBar, wrap);
+  wrap.parentNode.insertBefore(bottomBar, wrap.nextSibling);
+
+  const state = {
+    page: 1,
+    pageLength: 10,
+    search: "",
+    sortCol: -1,
+    sortDir: 1,
+  };
+
+  // Wire sortable column headers
+  const headers = Array.from(thead.rows[0].cells);
+  headers.forEach((th, colIdx) => {
+    if (!th.textContent.trim() || th.classList.contains("no-sort")) return;
+    th.classList.add("dt-sortable");
+    const ind = document.createElement("span");
+    ind.className = "dt-sort-ind";
+    ind.textContent = "⇅";
+    th.appendChild(ind);
+
+    th.addEventListener("click", () => {
+      if (state.sortCol === colIdx) {
+        state.sortDir = state.sortDir === 1 ? -1 : 1;
+      } else {
+        state.sortCol = colIdx;
+        state.sortDir = 1;
+      }
+      headers.forEach((h, i) => {
+        h.classList.remove("dt-sort-asc", "dt-sort-desc");
+        const s = h.querySelector(".dt-sort-ind");
+        if (s) s.textContent = "⇅";
+        if (i === state.sortCol) {
+          h.classList.add(state.sortDir === 1 ? "dt-sort-asc" : "dt-sort-desc");
+          if (s) s.textContent = state.sortDir === 1 ? "▲" : "▼";
+        }
+      });
+      state.page = 1;
+      render();
     });
+  });
+
+  function rowMatchesFilters(row) {
+    // 1. Global Vacant / Booked pills (for schedule grid tables)
+    if (row.hasAttribute("data-row-item") && currentStatusFilter !== "all") {
+      if (currentStatusFilter === "vacant" && !row.querySelector("[data-slot-status='vacant']")) return false;
+      if (currentStatusFilter === "booked" && !row.querySelector("[data-slot-status='booked']")) return false;
+    }
+
+    const rowText = ((row.dataset.searchable || "") + " " + row.innerText).toLowerCase();
+
+    // 2. Global top toolbar search
+    const globalQ = searchInput ? searchInput.value.trim().toLowerCase() : "";
+    if (globalQ && !rowText.includes(globalQ)) return false;
+
+    // 3. Per-table DataTable search
+    const localQ = state.search.trim().toLowerCase();
+    if (localQ && !rowText.includes(localQ)) return false;
+
+    return true;
+  }
+
+  function renderPagination(totalPages) {
+    navDiv.innerHTML = "";
+    if (totalPages <= 1) return;
+
+    const addBtn = (label, targetPage, disabled, active) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dt-page-btn" + (active ? " active" : "");
+      btn.textContent = label;
+      btn.disabled = !!disabled;
+      if (!disabled && !active) {
+        btn.addEventListener("click", () => {
+          state.page = targetPage;
+          render();
+        });
+      }
+      navDiv.appendChild(btn);
+    };
+
+    addBtn("Prev", state.page - 1, state.page <= 1, false);
+
+    const pages = [];
+    for (let p = 1; p <= totalPages; p++) {
+      if (p === 1 || p === totalPages || (p >= state.page - 1 && p <= state.page + 1)) {
+        pages.push(p);
+      } else if (pages[pages.length - 1] !== "...") {
+        pages.push("...");
+      }
+    }
+    pages.forEach(p => {
+      if (p === "...") {
+        const span = document.createElement("span");
+        span.className = "dt-ellipsis";
+        span.textContent = "…";
+        navDiv.appendChild(span);
+      } else {
+        addBtn(String(p), p, false, p === state.page);
+      }
+    });
+
+    addBtn("Next", state.page + 1, state.page >= totalPages, false);
+  }
+
+  function render() {
+    if (dataRows.length === 0) {
+      if (placeholderRow) placeholderRow.style.display = "";
+      noMatchRow.style.display = "none";
+      infoDiv.textContent = "Showing 0 to 0 of 0 entries";
+      navDiv.innerHTML = "";
+      return;
+    }
+
+    if (placeholderRow) placeholderRow.style.display = "none";
+
+    // Filter rows
+    const matched = dataRows.filter(rowMatchesFilters);
+
+    // Sort matched rows in DOM order if a sort column is active
+    if (state.sortCol >= 0) {
+      matched.sort((rA, rB) => {
+        const cA = rA.cells[state.sortCol];
+        const cB = rB.cells[state.sortCol];
+        const vA = parseSortValue(cA ? cA.innerText : "");
+        const vB = parseSortValue(cB ? cB.innerText : "");
+        return compareSortValues(vA, vB, state.sortDir);
+      });
+      matched.forEach(r => tbody.appendChild(r));
+      tbody.appendChild(noMatchRow);
+    }
+
+    const totalFiltered = matched.length;
+    const totalAll = dataRows.length;
+    const perPage = state.pageLength <= 0 ? Math.max(1, totalFiltered) : state.pageLength;
+    const totalPages = Math.max(1, Math.ceil(totalFiltered / perPage));
+    if (state.page > totalPages) state.page = totalPages;
+
+    const startIdx = (state.page - 1) * perPage;
+    const endIdx = state.pageLength <= 0 ? totalFiltered : Math.min(totalFiltered, startIdx + perPage);
+    const visibleSet = new Set(matched.slice(startIdx, endIdx));
+
+    dataRows.forEach(r => {
+      r.style.display = visibleSet.has(r) ? "" : "none";
+    });
+
+    if (totalFiltered === 0) {
+      noMatchRow.style.display = "";
+      infoDiv.textContent = `Showing 0 to 0 of 0 entries (filtered from ${totalAll} total entries)`;
+    } else {
+      noMatchRow.style.display = "none";
+      const suffix = totalFiltered < totalAll ? ` (filtered from ${totalAll} total entries)` : "";
+      infoDiv.textContent = `Showing ${startIdx + 1} to ${endIdx} of ${totalFiltered} entries${suffix}`;
+    }
+
+    renderPagination(state.pageLength <= 0 ? 1 : totalPages);
+  }
+
+  searchBox.addEventListener("input", () => {
+    state.search = searchBox.value;
+    state.page = 1;
+    render();
+  });
+
+  lengthSelect.addEventListener("change", () => {
+    state.pageLength = parseInt(lengthSelect.value, 10) || 10;
+    state.page = 1;
+    render();
+  });
+
+  render();
+  return {
+    resetPageAndRender() {
+      state.page = 1;
+      render();
+    },
+  };
+}
+
+document.querySelectorAll(".desk-tab-pane table").forEach(tbl => {
+  const inst = initDeskDataTable(tbl);
+  if (inst) dtInstances.push(inst);
+});
+
+if (searchInput) {
+  searchInput.addEventListener("input", () => {
+    dtInstances.forEach(dt => dt.resetPageAndRender());
   });
 }
 
-// Vacant / Booked Filter Pills
-let currentStatusFilter = "all";
 document.querySelectorAll(".desk-pill-filter").forEach(pill => {
   pill.addEventListener("click", function() {
     document.querySelectorAll(".desk-pill-filter").forEach(p => p.classList.remove("on"));
     this.classList.add("on");
     currentStatusFilter = this.dataset.filter;
-
-    document.querySelectorAll("[data-row-item]").forEach(row => {
-      if (currentStatusFilter === "all") {
-        row.style.display = "";
-      } else if (currentStatusFilter === "vacant") {
-        // Show row if it has at least one vacant slot
-        const hasVacant = !!row.querySelector("[data-slot-status='vacant']");
-        row.style.display = hasVacant ? "" : "none";
-      } else if (currentStatusFilter === "booked") {
-        // Show row if it has at least one booked slot
-        const hasBooked = !!row.querySelector("[data-slot-status='booked']");
-        row.style.display = hasBooked ? "" : "none";
-      }
-    });
+    dtInstances.forEach(dt => dt.resetPageAndRender());
   });
 });
 </script>
