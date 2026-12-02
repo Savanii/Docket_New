@@ -1366,23 +1366,51 @@ def _collect_process_team_cc(req, actor=None, exclude_emails=None):
         team.append(item)
 
     site_id = _req_site_id(req)
+    admin_heads = _get_admin_heads(req)
+    hr_heads = _get_hr_heads(req)
+    desk_targets = _desk_targets(site_id=site_id)
+
+    protected_ids = {
+        eid for eid in (
+            getattr(req, "applicant_id", None),
+            getattr(actor, "employee_id", None) if actor else None,
+            getattr(req, "arranged_by_id", None),
+            *(getattr(e, "employee_id", None) for e in admin_heads),
+            *(getattr(e, "employee_id", None) for e in hr_heads),
+            *(getattr(t, "employee_id", None) for t in desk_targets if hasattr(t, "employee_id")),
+        )
+        if eid
+    }
+
+    unit_head_ids = {e.employee_id for e in _get_unit_heads(req) if getattr(e, "employee_id", None)}
+    for t in ApprovalTask.query.filter_by(app_code=CODE, ref_id=req.id).all():
+        if "unit head" in (t.label or "").lower():
+            if t.acted_by_id:
+                unit_head_ids.add(t.acted_by_id)
+            for cand in getattr(t, "candidate_people", []) or []:
+                if getattr(cand, "employee_id", None):
+                    unit_head_ids.add(cand.employee_id)
+
+    excluded_unit_head_ids = unit_head_ids - protected_ids
+
     _add(req.applicant)
     for emp in get_applicant_hierarchy(req):
+        desig = (getattr(emp, "designation", None) or "").strip().lower()
+        emp_id = getattr(emp, "employee_id", None)
+        if emp_id in excluded_unit_head_ids or (desig == "unit head" and emp_id not in protected_ids):
+            continue
         _add(emp)
-    for emp in _get_admin_heads(req):
+    for emp in admin_heads:
         _add(emp)
     if actor:
         _add(actor)
-    for emp in _get_hr_heads(req):
+    for emp in hr_heads:
         _add(emp)
     for em in holder_emails(CODE, "hrhead", site_id=site_id):
         _add(em)
-    if req.need_hotel or any(g.stay_type == "hotel" for g in req.guests):
-        for emp in _get_unit_heads(req):
-            _add(emp)
     if req.arranged_by:
         _add(req.arranged_by)
-    for target in _desk_targets(site_id=site_id):
+    for target in desk_targets:
         _add(target)
     for em in holder_emails(CODE, "reception", site_id=site_id):
         _add(em)
