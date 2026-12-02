@@ -1212,12 +1212,22 @@ def _build_arrangement_email_context(req):
             "admin_use": ""
         })
 
-    stay_labels = []
+    from markupsafe import escape
+    stay_blocks = []
+    seen_stays = set()
     for g in req.guests:
         if g.stay_type in ("guest_house", "hotel") and g.stay_label:
-            if g.stay_label not in stay_labels:
-                stay_labels.append(g.stay_label)
-    accommodation_summary = "<br>".join(stay_labels) if stay_labels else req.accommodation_summary
+            key = (g.stay_label, g.stay_address, g.stay_phone)
+            if key in seen_stays:
+                continue
+            seen_stays.add(key)
+            parts = [f"<div><b>{escape(g.stay_label)}</b></div>"]
+            if g.stay_address:
+                parts.append(f'<div style="font-size: 11.5px; color: #475569; margin-top: 2px;">Address: {escape(g.stay_address)}</div>')
+            if g.stay_phone:
+                parts.append(f'<div style="font-size: 11.5px; color: #475569; margin-top: 2px;">Phone: {escape(g.stay_phone)}</div>')
+            stay_blocks.append(f'<div style="margin-bottom: 4px;">{"".join(parts)}</div>')
+    accommodation_summary = "".join(stay_blocks) if stay_blocks else req.accommodation_summary
 
     return {
         "req": req,

@@ -100,11 +100,17 @@
           </td>
           <td style="border: 1px solid #000000; padding: 6px 8px;">
             {% if g.stay_type == 'hotel' %}
-              <div>{{ g.hotel.name if g.hotel else 'Hotel' }}{% if g.hotel_room_no %} - room {{ g.hotel_room_no }}{% endif %}</div>
+              <div><b>{{ g.hotel.name if g.hotel else 'Hotel' }}</b>{% if g.hotel_room_no %} - room {{ g.hotel_room_no }}{% endif %}</div>
             {% elif g.stay_type == 'guest_house' %}
-              <div>{{ g.room if g.room else 'GUEST HOUSE' }}</div>
+              <div><b>{{ g.room if g.room else 'GUEST HOUSE' }}</b></div>
             {% else %}
               <div>{{ g.stay_label }}</div>
+            {% endif %}
+            {% if g.stay_address %}
+              <div style="font-size: 11.5px; color: #475569; margin-top: 2px;">Address: {{ g.stay_address }}</div>
+            {% endif %}
+            {% if g.stay_phone %}
+              <div style="font-size: 11.5px; color: #475569; margin-top: 2px;">Phone: {{ g.stay_phone }}</div>
             {% endif %}
             {% if g.remarks %}
               <div style="font-size: 11.5px; color: #475569; margin-top: 2px; text-transform: uppercase;">{{ g.remarks }}</div>
