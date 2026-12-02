@@ -483,6 +483,14 @@ class Guest(db.Model):
             return start, max(self.departure, now)
         return start, self.departure
 
+    @staticmethod
+    def _format_place(address, area):
+        addr = (address or "").strip()
+        loc = (area or "").strip()
+        if addr and loc and loc.lower() not in addr.lower():
+            return f"{addr}, {loc}"
+        return addr or loc
+
     @property
     def stay_label(self):
         if self.stay_type == "guest_house" and self.room:
@@ -490,6 +498,23 @@ class Guest(db.Model):
         if self.stay_type == "hotel" and self.hotel:
             return f"{self.hotel.name}" + (f" - room {self.hotel_room_no}" if self.hotel_room_no else "")
         return STAY_TYPES.get(self.stay_type, "Not assigned")
+
+    @property
+    def stay_address(self):
+        if self.stay_type == "guest_house" and self.room and self.room.guest_house:
+            gh = self.room.guest_house
+            return self._format_place(gh.address, gh.location)
+        if self.stay_type == "hotel" and self.hotel:
+            return self._format_place(self.hotel.address, self.hotel.city)
+        return ""
+
+    @property
+    def stay_phone(self):
+        if self.stay_type == "guest_house" and self.room and self.room.guest_house:
+            return (self.room.guest_house.contact_phone or "").strip()
+        if self.stay_type == "hotel" and self.hotel:
+            return (self.hotel.phone or "").strip()
+        return ""
 
 
 class Trip(db.Model):

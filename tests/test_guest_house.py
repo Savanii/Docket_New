@@ -1060,6 +1060,95 @@ def test_unit_head_excluded_from_arrangement_cc(app, monkeypatch):
     assert "admindesk.site@example.com" in cc_emails
 
 
+def test_arrangement_mail_includes_stay_address_and_phone(app, monkeypatch):
+    """Arrangement approval & confirmation emails (HTML + plain text) must include Guest House and Hotel addresses and phone numbers."""
+    from modules.guest_house.models import GuestHouse, Hotel
+    import modules.guest_house.views as gh_views
+    import core.notify as core_notify
+
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, body, html_body=None, cc=None, attachments=None, **kw):
+        sent_emails.append({
+            "recipients": recipients,
+            "subject": subject,
+            "body": body or "",
+            "html_body": html_body or "",
+        })
+        return True
+
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
+
+    c = app.test_client()
+    res = submit(as_user(c, "1007"), guests=2, need_guest_house="1", need_hotel="1",
+                 other_note="1 guest in GH, 1 guest in Hotel",
+                 need_vehicle="0", need_food="0", need_ticket="0",
+                 g_email=["g1.stay@example.com", "g2.stay@example.com"])
+    assert res.status_code == 302
+    req = latest()
+
+    for approver in ("1006", "1005", "1003", "1001"):
+        decide(as_user(c, approver), req.id)
+    req = latest()
+    assert req.status == "approved"
+
+    gh = GuestHouse.query.first()
+    gh.address = "Plot 12, JSW Township"
+    gh.contact_phone = "02357-245678"
+    room = Room.query.filter_by(guest_house_id=gh.id).first()
+
+    hotel = Hotel(name="Ocean Crest Hotel", city="Ratnagiri", address="MG Road, Near Harbour",
+                  phone="02352-998877", email="res@oceancrest.example.com",
+                  is_active=True, site_id=req.site_id)
+    db.session.add(hotel)
+    db.session.commit()
+
+    g1, g2 = req.guests[0], req.guests[1]
+    arr = {
+        "action": "finalize",
+        "food_arrangement": "",
+        "ticket_arrangement": "",
+        "desk_remarks": "Assigned stays",
+        f"g{g1.id}_arrival": g1.arrival.strftime("%Y-%m-%dT%H:%M"),
+        f"g{g1.id}_departure": g1.departure.strftime("%Y-%m-%dT%H:%M"),
+        f"g{g1.id}_stay_type": "guest_house",
+        f"g{g1.id}_room_id": str(room.id),
+        f"g{g1.id}_hotel_id": "",
+        f"g{g1.id}_remarks": "",
+        f"g{g2.id}_arrival": g2.arrival.strftime("%Y-%m-%dT%H:%M"),
+        f"g{g2.id}_departure": g2.departure.strftime("%Y-%m-%dT%H:%M"),
+        f"g{g2.id}_stay_type": "hotel",
+        f"g{g2.id}_room_id": "",
+        f"g{g2.id}_hotel_id": str(hotel.id),
+        f"g{g2.id}_remarks": "",
+    }
+    sent_emails.clear()
+    res_arr = as_user(c, "1004").post(f"/apps/guest_house/requests/{req.id}/arrange", data=arr)
+    assert res_arr.status_code == 302
+    assert latest().status == "arranged_pending"
+
+    approval_mails = [m for m in sent_emails if "Arrangement Approval Needed" in m["subject"]]
+    assert approval_mails
+    app_html = approval_mails[0]["html_body"]
+    assert "Plot 12, JSW Township" in app_html
+    assert "02357-245678" in app_html
+    assert "MG Road, Near Harbour" in app_html
+    assert "02352-998877" in app_html
+
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve"})
+    assert latest().status == "arranged"
+
+    conf_mails = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert len(conf_mails) == 1
+    m = conf_mails[0]
+    for expected in ("Plot 12, JSW Township", "02357-245678", "MG Road, Near Harbour, Ratnagiri", "02352-998877"):
+        assert expected in m["html_body"], f"Missing {expected!r} in arrangement HTML mail"
+        assert expected in m["body"], f"Missing {expected!r} in arrangement plain-text mail"
+
+
+
 
 
 

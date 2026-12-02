@@ -10,7 +10,9 @@ GUESTS:
    Arrival: {{ g.arrival.strftime('%d-%m-%Y %H:%M') if g.arrival else '-' }}
    Departure: {{ g.departure.strftime('%d-%m-%Y %H:%M') if g.departure else '-' }}
    Stay: {{ g.stay_label }}{% if g.remarks %} ({{ g.remarks }}){% elif g.stay_type == 'hotel' and g.hotel_booking_ref %} (Ref: {{ g.hotel_booking_ref }}){% endif %}
-{% endfor %}
+{% if g.stay_address %}   Address: {{ g.stay_address }}
+{% endif %}{% if g.stay_phone %}   Phone: {{ g.stay_phone }}
+{% endif %}{% endfor %}
 
 REQUESTED VS. ARRANGED:
 - Guest house: {{ 'YES' if req.need_guest_house else 'NO' }} | {{ req.accommodation_summary }}
