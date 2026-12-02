@@ -12,6 +12,7 @@ APP = AppDef(
     permissions={
         "desk": "Admin desk - allocate rooms, hotels, vehicles, food & tickets; check guests in/out",
         "adminhead": "Admin Head - approve arrangements before confirmation",
+        "hrhead": "HR Head - included in CC on confirmed guest arrangement emails",
         "reception": "Reception - receives notification on every confirmed arrangement",
     },
     settings={

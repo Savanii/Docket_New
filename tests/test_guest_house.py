@@ -781,9 +781,13 @@ def test_site_access_notify_and_arrangement_dispatch(app, monkeypatch):
     assert req.status == "arranged"
 
     # Verify notifications sent:
-    all_notified_recipients = [r for call in sent_emails for r in call["recipients"]]
+    all_notified_recipients = [
+        (r.email if hasattr(r, "email") else str(r))
+        for call in sent_emails
+        for r in (list(call["recipients"] or []) + list(call.get("cc") or []))
+    ]
 
-    # 1. Reception for site1 was notified
+    # 1. Reception for site1 was notified (in CC of confirmation email)
     assert "site1.reception@test.com" in all_notified_recipients
 
     # 2. GH1 emails (primary + extra grant) were notified
@@ -864,17 +868,33 @@ def test_admin_ticket_upload_and_email_attachments(app, monkeypatch):
     assert len(req1.onward_ticket_files) == 1
     assert req1.onward_ticket_files[0]["name"] == "oneway_boarding.pdf"
 
-    # Admin Head approves -> check attachments in confirmation mail to requester and guest
+    # Admin Head approves -> check attachments & full team CC in confirmation mail
+    from core.models import AppGrant
+    db.session.add(AppGrant(app_code="guest_house", permission="hrhead", subject_type="employee",
+                            subject_value="1002", site_id=req1.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="hrhead", subject_type="email",
+                            subject_value="hr.head@example.com", site_id=req1.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="desk", subject_type="email",
+                            subject_value="admindesk.site@example.com", site_id=req1.site_id))
+    db.session.commit()
+
     sent_emails.clear()
     as_user(c, "1003").post(f"/apps/guest_house/requests/{req1.id}/arrangement-decide", data={"action": "approve"})
     req1 = latest()
     assert req1.status == "arranged"
 
     conf_mails = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
-    assert len(conf_mails) >= 2
-    for m in conf_mails:
-        att_names = [a["filename"] for a in m["attachments"]]
-        assert "oneway_boarding.pdf" in att_names
+    assert len(conf_mails) == 1
+    m1 = conf_mails[0]
+    assert "guest.oneway@example.com" in m1["recipients"]
+    cc_emails = {(x.email if hasattr(x, "email") else str(x)).lower() for x in (m1["cc"] or [])}
+    for emp_id in ("1007", "1006", "1005", "1003", "1004", "1002"):
+        emp = db.session.get(Employee, emp_id)
+        assert emp.email.lower() in cc_emails, f"Missing {emp_id} ({emp.email}) from CC: {cc_emails}"
+    assert "hr.head@example.com" in cc_emails
+    assert "admindesk.site@example.com" in cc_emails
+    att_names = [a["filename"] for a in m1["attachments"]]
+    assert "oneway_boarding.pdf" in att_names
 
     # --- Case 2: Two-way travel ticket upload (onward first, return later) ---
     td2 = {"trip_type": "two_way", "mode": "Flight", "from": "Mumbai (BOM)", "to": "Goa (GOI)",
