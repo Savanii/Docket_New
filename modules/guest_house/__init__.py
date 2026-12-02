@@ -4,7 +4,7 @@ from .views import CODE, approval_record, badge, bp, on_approval, user_requests
 
 APP = AppDef(
     code=CODE,
-    name="Guest House",
+    name="Guest Requisition Form",
     icon="guest_house",
     description="Guest requisition: stay, hotel, vehicle, food and tickets for visitors.",
     blueprint=bp,
