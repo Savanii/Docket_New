@@ -978,6 +978,89 @@ def test_admin_ticket_upload_and_email_attachments(app, monkeypatch):
     assert "onward_ticket.pdf" in attached_filenames and "return_ticket.pdf" in attached_filenames
 
 
+def test_unit_head_excluded_from_arrangement_cc(app, monkeypatch):
+    """Unit Head must NOT be in CC when the arrangement confirmation mail is sent, even for hotel bookings."""
+    from core.models import AppGrant
+    from modules.guest_house.models import Hotel
+    import modules.guest_house.views as gh_views
+    import core.notify as core_notify
+
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, body, html_body=None, cc=None, attachments=None, **kw):
+        sent_emails.append({
+            "recipients": recipients,
+            "subject": subject,
+            "cc": cc,
+        })
+        return True
+
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
+
+    c = app.test_client()
+    res = submit(as_user(c, "1007"), guests=1, need_guest_house="0", need_hotel="1",
+                 need_vehicle="0", need_food="0", need_ticket="0",
+                 g_email=["hotel.guest@example.com"])
+    assert res.status_code == 302
+    req = latest()
+
+    # Approvers include 1006 -> 1005 -> 1003 (Admin Head) -> 1001 (Unit Head for hotel stays)
+    for approver in ("1006", "1005", "1003", "1001"):
+        decide(as_user(c, approver), req.id)
+    req = latest()
+    assert req.status == "approved"
+
+    hotel = Hotel(name="Grand Test", city="City", email="hotel.booking@example.com",
+                  is_active=True, site_id=req.site_id)
+    db.session.add(hotel)
+    db.session.add(AppGrant(app_code="guest_house", permission="hrhead", subject_type="employee",
+                            subject_value="1002", site_id=req.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="hrhead", subject_type="email",
+                            subject_value="hr.head@example.com", site_id=req.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="desk", subject_type="email",
+                            subject_value="admindesk.site@example.com", site_id=req.site_id))
+    db.session.commit()
+
+    gst = req.guests[0]
+    p = f"g{gst.id}_"
+    arr = {
+        "action": "finalize",
+        "food_arrangement": "",
+        "ticket_arrangement": "",
+        "desk_remarks": "Hotel confirmed",
+        p + "arrival": gst.arrival.strftime("%Y-%m-%dT%H:%M"),
+        p + "departure": gst.departure.strftime("%Y-%m-%dT%H:%M"),
+        p + "stay_type": "hotel",
+        p + "hotel_id": str(hotel.id),
+        p + "room_id": "",
+        p + "remarks": "",
+    }
+    res_arr = as_user(c, "1004").post(f"/apps/guest_house/requests/{req.id}/arrange", data=arr)
+    assert res_arr.status_code == 302
+    assert latest().status == "arranged_pending"
+
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve"})
+    assert latest().status == "arranged"
+
+    conf_mails = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert len(conf_mails) == 1
+    m = conf_mails[0]
+    assert "hotel.guest@example.com" in m["recipients"]
+    cc_emails = {(x.email if hasattr(x, "email") else str(x)).lower() for x in (m["cc"] or [])}
+
+    unit_head = db.session.get(Employee, "1001")
+    assert unit_head.email.lower() not in cc_emails, f"Unit Head ({unit_head.email}) must not be in CC: {cc_emails}"
+
+    for emp_id in ("1007", "1006", "1005", "1003", "1004", "1002"):
+        emp = db.session.get(Employee, emp_id)
+        assert emp.email.lower() in cc_emails, f"Missing {emp_id} ({emp.email}) from CC: {cc_emails}"
+    assert "hr.head@example.com" in cc_emails
+    assert "admindesk.site@example.com" in cc_emails
+
+
+
 
 
 
