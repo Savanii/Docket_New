@@ -213,6 +213,7 @@
     const wire = row => {
       $$("input[data-emp]", row).forEach(wirePicker);
       $$("[data-switch]", row).forEach(applySwitch);
+      $$("input[type='datetime-local']", row).forEach(wireDateTime);
     };
     $("[data-add]", rep)?.addEventListener("click", () => {
       if ($$("[data-row]", body).length >= max) { alert("Maximum " + max + " rows."); return; }
@@ -251,4 +252,321 @@
     $$("input[type=radio]", block).forEach(r => r.addEventListener("change", run));
     run();
   });
+
+  // Interactive Date & Time picker for datetime-local inputs:
+  // clicking a minute (right time column) immediately commits value & closes popover.
+  const MONTHS = ["January", "February", "March", "April", "May", "June",
+                  "July", "August", "September", "October", "November", "December"];
+  const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+  const p2 = n => String(n).padStart(2, "0");
+
+  function parseDtl(val) {
+    const m = String(val || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if (!m) return null;
+    const y = +m[1], mo = +m[2] - 1, d = +m[3], hh = +m[4], mm = +m[5];
+    if (mo < 0 || mo > 11 || d < 1 || d > 31 || hh > 23 || mm > 59) return null;
+    return { y, mo, d, hh, mm, dateStr: `${m[1]}-${m[2]}-${m[3]}` };
+  }
+
+  function fmtDtl(y, mo, d, hh, mm) {
+    return `${y}-${p2(mo + 1)}-${p2(d)}T${p2(hh)}:${p2(mm)}`;
+  }
+
+  let dtpPop = null, activeDtpInput = null, dtpState = null;
+
+  function ensureDtpPop() {
+    if (dtpPop) return dtpPop;
+    dtpPop = document.createElement("div");
+    dtpPop.className = "dtp-pop";
+    dtpPop.setAttribute("role", "dialog");
+    dtpPop.setAttribute("aria-label", "Date and time picker");
+    dtpPop.hidden = true;
+    dtpPop.innerHTML =
+      `<div class="dtp-cal">` +
+        `<div class="dtp-head">` +
+          `<div class="dtp-ym"><select data-dtp-month aria-label="Month"></select><select data-dtp-year aria-label="Year"></select></div>` +
+          `<div class="dtp-nav"><button type="button" data-dtp-prev aria-label="Previous month">&#9650;</button>` +
+          `<button type="button" data-dtp-next aria-label="Next month">&#9660;</button></div>` +
+        `</div>` +
+        `<div class="dtp-dow">${DOW.map(d => `<span>${d}</span>`).join("")}</div>` +
+        `<div class="dtp-days" data-dtp-days></div>` +
+        `<div class="dtp-foot">` +
+          `<button type="button" data-dtp-clear>Clear</button>` +
+          `<div style="display:flex;gap:4px"><button type="button" data-dtp-today>Today</button><button type="button" data-dtp-done>Done</button></div>` +
+        `</div>` +
+      `</div>` +
+      `<div class="dtp-time">` +
+        `<div class="dtp-col" data-dtp-hours><div class="dtp-col-hdr">Hr</div></div>` +
+        `<div class="dtp-col" data-dtp-mins><div class="dtp-col-hdr">Min</div></div>` +
+      `</div>`;
+    document.body.appendChild(dtpPop);
+
+    const monthSel = $("[data-dtp-month]", dtpPop);
+    monthSel.innerHTML = MONTHS.map((name, i) => `<option value="${i}">${name}</option>`).join("");
+    const yearSel = $("[data-dtp-year]", dtpPop);
+    const curY = new Date().getFullYear();
+    const years = [];
+    for (let y = curY - 5; y <= curY + 10; y++) years.push(`<option value="${y}">${y}</option>`);
+    yearSel.innerHTML = years.join("");
+
+    const hoursCol = $("[data-dtp-hours]", dtpPop);
+    for (let h = 0; h < 24; h++) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "dtp-opt"; b.dataset.dtpHour = h; b.textContent = p2(h);
+      hoursCol.appendChild(b);
+    }
+    const minsCol = $("[data-dtp-mins]", dtpPop);
+    for (let m = 0; m < 60; m++) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "dtp-opt"; b.dataset.dtpMin = m; b.textContent = p2(m);
+      minsCol.appendChild(b);
+    }
+
+    monthSel.addEventListener("change", () => {
+      if (!dtpState) return;
+      dtpState.viewMonth = +monthSel.value;
+      renderDtp();
+    });
+    yearSel.addEventListener("change", () => {
+      if (!dtpState) return;
+      dtpState.viewYear = +yearSel.value;
+      renderDtp();
+    });
+    $("[data-dtp-prev]", dtpPop).addEventListener("click", () => {
+      if (!dtpState) return;
+      dtpState.viewMonth -= 1;
+      if (dtpState.viewMonth < 0) { dtpState.viewMonth = 11; dtpState.viewYear -= 1; }
+      renderDtp();
+    });
+    $("[data-dtp-next]", dtpPop).addEventListener("click", () => {
+      if (!dtpState) return;
+      dtpState.viewMonth += 1;
+      if (dtpState.viewMonth > 11) { dtpState.viewMonth = 0; dtpState.viewYear += 1; }
+      renderDtp();
+    });
+    $("[data-dtp-clear]", dtpPop).addEventListener("click", () => {
+      if (activeDtpInput) {
+        activeDtpInput.value = "";
+        activeDtpInput.dispatchEvent(new Event("input", { bubbles: true }));
+        activeDtpInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      closeDtp();
+    });
+    $("[data-dtp-today]", dtpPop).addEventListener("click", () => {
+      if (!activeDtpInput || !dtpState) return;
+      const now = new Date();
+      dtpState.y = now.getFullYear();
+      dtpState.mo = now.getMonth();
+      dtpState.d = now.getDate();
+      dtpState.hh = now.getHours();
+      dtpState.mm = now.getMinutes();
+      clampDtpState(activeDtpInput, dtpState);
+      dtpState.viewYear = dtpState.y;
+      dtpState.viewMonth = dtpState.mo;
+      commitDtp(activeDtpInput, dtpState);
+      renderDtp(true);
+    });
+    $("[data-dtp-done]", dtpPop).addEventListener("click", () => {
+      if (activeDtpInput && dtpState) commitDtp(activeDtpInput, dtpState);
+      closeDtp();
+    });
+
+    dtpPop.addEventListener("click", e => {
+      if (!activeDtpInput || !dtpState) return;
+      const dayBtn = e.target.closest("[data-dtp-date]");
+      if (dayBtn && !dayBtn.disabled) {
+        const parts = dayBtn.dataset.dtpDate.split("-");
+        dtpState.y = +parts[0]; dtpState.mo = +parts[1] - 1; dtpState.d = +parts[2];
+        dtpState.viewYear = dtpState.y; dtpState.viewMonth = dtpState.mo;
+        clampDtpState(activeDtpInput, dtpState);
+        commitDtp(activeDtpInput, dtpState);
+        renderDtp(false);
+        return;
+      }
+      const hrBtn = e.target.closest("[data-dtp-hour]");
+      if (hrBtn && !hrBtn.disabled) {
+        dtpState.hh = +hrBtn.dataset.dtpHour;
+        clampDtpState(activeDtpInput, dtpState);
+        commitDtp(activeDtpInput, dtpState);
+        renderDtp(false);
+        return;
+      }
+      const minBtn = e.target.closest("[data-dtp-min]");
+      if (minBtn && !minBtn.disabled) {
+        dtpState.mm = +minBtn.dataset.dtpMin;
+        clampDtpState(activeDtpInput, dtpState);
+        commitDtp(activeDtpInput, dtpState);
+        closeDtp();
+      }
+    });
+    return dtpPop;
+  }
+
+  function clampDtpState(inp, st) {
+    let val = fmtDtl(st.y, st.mo, st.d, st.hh, st.mm);
+    const minP = parseDtl(inp.min);
+    if (minP && val < fmtDtl(minP.y, minP.mo, minP.d, minP.hh, minP.mm)) {
+      Object.assign(st, { y: minP.y, mo: minP.mo, d: minP.d, hh: minP.hh, mm: minP.mm });
+      val = fmtDtl(st.y, st.mo, st.d, st.hh, st.mm);
+    }
+    const maxP = parseDtl(inp.max);
+    if (maxP && val > fmtDtl(maxP.y, maxP.mo, maxP.d, maxP.hh, maxP.mm)) {
+      Object.assign(st, { y: maxP.y, mo: maxP.mo, d: maxP.d, hh: maxP.hh, mm: maxP.mm });
+    }
+  }
+
+  function commitDtp(inp, st) {
+    const nextVal = fmtDtl(st.y, st.mo, st.d, st.hh, st.mm);
+    inp.value = nextVal;
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function renderDtp(scrollTime) {
+    if (!dtpPop || !dtpState || !activeDtpInput) return;
+    const minP = parseDtl(activeDtpInput.min);
+    const maxP = parseDtl(activeDtpInput.max);
+    const selStr = `${dtpState.y}-${p2(dtpState.mo + 1)}-${p2(dtpState.d)}`;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+
+    $("[data-dtp-month]", dtpPop).value = dtpState.viewMonth;
+    const yrSel = $("[data-dtp-year]", dtpPop);
+    if (![...yrSel.options].some(o => +o.value === dtpState.viewYear)) {
+      const opt = document.createElement("option");
+      opt.value = dtpState.viewYear; opt.textContent = dtpState.viewYear;
+      yrSel.appendChild(opt);
+    }
+    yrSel.value = dtpState.viewYear;
+
+    const daysEl = $("[data-dtp-days]", dtpPop);
+    const firstDow = new Date(dtpState.viewYear, dtpState.viewMonth, 1).getDay();
+    const startDate = new Date(dtpState.viewYear, dtpState.viewMonth, 1 - firstDow);
+    let html = "";
+    for (let i = 0; i < 42; i++) {
+      const dtObj = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+      const y = dtObj.getFullYear(), mo = dtObj.getMonth(), d = dtObj.getDate();
+      const dStr = `${y}-${p2(mo + 1)}-${p2(d)}`;
+      const cls = ["dtp-day"];
+      if (mo !== dtpState.viewMonth) cls.push("out");
+      if (dStr === todayStr) cls.push("today");
+      if (dStr === selStr) cls.push("on");
+      const dis = (minP && dStr < minP.dateStr) || (maxP && dStr > maxP.dateStr);
+      html += `<button type="button" class="${cls.join(" ")}" data-dtp-date="${dStr}"${dis ? " disabled" : ""}>${d}</button>`;
+    }
+    daysEl.innerHTML = html;
+
+    const hoursCol = $("[data-dtp-hours]", dtpPop);
+    const minsCol = $("[data-dtp-mins]", dtpPop);
+    $$("[data-dtp-hour]", hoursCol).forEach(b => {
+      const h = +b.dataset.dtpHour;
+      b.classList.toggle("on", h === dtpState.hh);
+      const dis = (minP && selStr === minP.dateStr && h < minP.hh) || (maxP && selStr === maxP.dateStr && h > maxP.hh);
+      b.disabled = !!dis;
+    });
+    $$("[data-dtp-min]", minsCol).forEach(b => {
+      const m = +b.dataset.dtpMin;
+      b.classList.toggle("on", m === dtpState.mm);
+      const dis = (minP && selStr === minP.dateStr && dtpState.hh === minP.hh && m < minP.mm) ||
+                  (maxP && selStr === maxP.dateStr && dtpState.hh === maxP.hh && m > maxP.mm);
+      b.disabled = !!dis;
+    });
+
+    if (scrollTime) {
+      const hOn = $(".dtp-opt.on", hoursCol);
+      const mOn = $(".dtp-opt.on", minsCol);
+      if (hOn) hoursCol.scrollTop = Math.max(0, hOn.offsetTop - hoursCol.clientHeight / 2 + hOn.offsetHeight / 2);
+      if (mOn) minsCol.scrollTop = Math.max(0, mOn.offsetTop - minsCol.clientHeight / 2 + mOn.offsetHeight / 2);
+    }
+  }
+
+  function positionDtp(inp) {
+    if (!dtpPop) return;
+    const rect = inp.getBoundingClientRect();
+    const popW = dtpPop.offsetWidth || 335;
+    const popH = dtpPop.offsetHeight || 256;
+    let top = rect.bottom + 4;
+    if (top + popH > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - popH - 4);
+    }
+    let left = rect.left;
+    if (left + popW > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - popW - 8);
+    }
+    dtpPop.style.top = `${top}px`;
+    dtpPop.style.left = `${left}px`;
+  }
+
+  function openDtp(inp) {
+    if (inp.readOnly || inp.disabled) return;
+    if (activeDtpInput === inp && dtpPop && !dtpPop.hidden) { closeDtp(); return; }
+    ensureDtpPop();
+    activeDtpInput = inp;
+    const parsed = parseDtl(inp.value);
+    const minP = parseDtl(inp.min);
+    const now = new Date();
+    const base = parsed || minP || { y: now.getFullYear(), mo: now.getMonth(), d: now.getDate(), hh: now.getHours(), mm: now.getMinutes() };
+    dtpState = { y: base.y, mo: base.mo, d: base.d, hh: base.hh, mm: base.mm, viewYear: base.y, viewMonth: base.mo };
+    clampDtpState(inp, dtpState);
+    dtpState.viewYear = dtpState.y; dtpState.viewMonth = dtpState.mo;
+    dtpPop.hidden = false;
+    renderDtp(true);
+    positionDtp(inp);
+  }
+
+  function closeDtp() {
+    if (dtpPop) dtpPop.hidden = true;
+    activeDtpInput = null;
+    dtpState = null;
+  }
+
+  function wireDateTime(inp) {
+    if (!inp || inp.dataset.dtpWired || inp.readOnly || inp.disabled) return;
+    if (inp.closest(".dtp-wrap")) { inp.dataset.dtpWired = 1; return; }
+    inp.dataset.dtpWired = 1;
+    const wrap = document.createElement("span");
+    wrap.className = "dtp-wrap";
+    if (inp.style.marginTop) { wrap.style.marginTop = inp.style.marginTop; inp.style.marginTop = ""; }
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dtp-btn";
+    btn.tabIndex = -1;
+    btn.setAttribute("aria-label", "Choose date and time");
+    btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+    wrap.appendChild(btn);
+  }
+
+  $$("input[type='datetime-local']").forEach(wireDateTime);
+
+  document.addEventListener("click", e => {
+    const btn = e.target.closest(".dtp-btn");
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const inp = btn.closest(".dtp-wrap")?.querySelector("input[type='datetime-local']");
+      if (inp) openDtp(inp);
+      return;
+    }
+    if (dtpPop && !dtpPop.hidden && !e.target.closest(".dtp-pop")) {
+      closeDtp();
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && dtpPop && !dtpPop.hidden) closeDtp();
+  });
+  window.addEventListener("resize", () => { if (activeDtpInput && dtpPop && !dtpPop.hidden) positionDtp(activeDtpInput); });
+
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    new MutationObserver(muts => {
+      for (const m of muts) {
+        m.addedNodes.forEach(n => {
+          if (n.nodeType !== 1) return;
+          if (n.matches && n.matches("input[type='datetime-local']")) wireDateTime(n);
+          else if (n.querySelectorAll) $$("input[type='datetime-local']", n).forEach(wireDateTime);
+        });
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  }
 })();

@@ -1173,6 +1173,26 @@ def test_app_branded_as_guest_requisition_form(app):
     assert "<h1>Guest Requisition Form - configuration</h1>" in cfg_html
 
 
+def test_datetime_picker_assets_served(app):
+    """Custom datetime-local picker CSS & JS (commit + auto-close on minute click) are served cleanly."""
+    c = app.test_client()
+    form_html = as_user(c, "1007").get("/apps/guest_house/requests/new").get_data(as_text=True)
+    assert "app.css?v=20261203_1" in form_html
+    assert "app.js?v=20261203_1" in form_html
+
+    css_res = c.get("/static/css/app.css")
+    assert css_res.status_code == 200
+    assert ".dtp-pop" in css_res.get_data(as_text=True)
+
+    js_res = c.get("/static/js/app.js")
+    assert js_res.status_code == 200
+    js_txt = js_res.get_data(as_text=True)
+    assert "wireDateTime" in js_txt
+    assert "data-dtp-min" in js_txt
+    assert "closeDtp();" in js_txt
+
+
+
 
 
 
