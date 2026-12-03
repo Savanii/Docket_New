@@ -1192,6 +1192,56 @@ def test_datetime_picker_assets_served(app):
     assert "closeDtp();" in js_txt
 
 
+def test_approval_emails_include_no_mobile_note(app, monkeypatch):
+    """All approve/reject emails (workflow steps & Admin Head arrangement approval) include the no-mobile note."""
+    import core.approvals as core_approvals
+    import modules.guest_house.views as gh_views
+
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, body, html_body=None, cc=None, attachments=None, **kw):
+        sent_emails.append({
+            "subject": subject,
+            "body": body or "",
+            "html_body": html_body or "",
+        })
+        return True
+
+    monkeypatch.setattr(core_approvals, "send_mail", fake_send_mail)
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+
+    c = app.test_client()
+    res = submit(as_user(c, "1007"), guests=1, need_guest_house="1", need_hotel="0",
+                 need_vehicle="0", need_food="0", need_ticket="0")
+    assert res.status_code == 302
+    req = latest()
+
+    workflow_mails = [m for m in sent_emails if "Approval needed:" in m["subject"]]
+    assert workflow_mails
+    for m in workflow_mails:
+        assert "cannot be approved or rejected from a mobile device" in m["body"]
+        assert "cannot be approved or rejected from a mobile device" in m["html_body"]
+
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+    assert latest().status == "approved"
+
+    room_101 = Room.query.filter_by(room_no="101").one()
+    sent_emails.clear()
+    res_arr = as_user(c, "1004").post(
+        f"/apps/guest_house/requests/{req.id}/arrange",
+        data=arrange_form(req, [room_101]),
+    )
+    assert res_arr.status_code == 302
+
+    arr_mails = [m for m in sent_emails if "Arrangement Approval Needed" in m["subject"]]
+    assert arr_mails
+    for m in arr_mails:
+        assert "cannot be approved or rejected from a mobile device" in m["body"]
+        assert "cannot be approved or rejected from a mobile device" in m["html_body"]
+
+
+
 
 
 

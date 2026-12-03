@@ -127,6 +127,7 @@ def send_approval_request_email(task, record, earlier_info=""):
             f"To APPROVE directly from this email:\n{approve_url}\n\n"
             f"To REJECT directly from this email:\n{reject_url}\n\n"
             f"Or view details in One Nest:\n{view_url}\n\n"
+            f"Note: This request cannot be approved or rejected from a mobile device. Please approve or reject using a desktop/laptop.\n\n"
             f"Best regards,\nOne Nest Administration"
         )
 
@@ -161,6 +162,10 @@ def send_approval_request_email(task, record, earlier_info=""):
               <a href="{reject_url}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; padding: 12px 28px; font-size: 15px; font-weight: 700; border-radius: 6px; margin: 6px 8px; box-shadow: 0 2px 4px rgba(220, 38, 38, 0.25);">
                 ✗ Reject Request
               </a>
+            </div>
+
+            <div style="margin: 14px auto 0; max-width: 480px; padding: 9px 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; font-size: 12.5px; color: #92400e; text-align: center;">
+              <b>Note:</b> This request cannot be approved or rejected from a mobile device. Please approve or reject using a desktop/laptop.
             </div>
             
             <div style="text-align: center; margin-top: 14px;">

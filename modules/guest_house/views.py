@@ -1348,6 +1348,7 @@ def _send_arrangement_approval_request(req):
             f"To APPROVE directly from this email:\n{approve_url}\n\n"
             f"To REJECT / RETURN directly from this email:\n{reject_url}\n\n"
             f"Or review full details in One Nest:\n{view_url}\n\n"
+            f"Note: This request cannot be approved or rejected from a mobile device. Please approve or reject using a desktop/laptop.\n\n"
             f"Best regards,\nOne Nest Administration"
         )
         mail_kw = {"html_body": html_body}
