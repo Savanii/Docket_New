@@ -1148,6 +1148,32 @@ def test_arrangement_mail_includes_stay_address_and_phone(app, monkeypatch):
         assert expected in m["body"], f"Missing {expected!r} in arrangement plain-text mail"
 
 
+def test_app_branded_as_guest_requisition_form(app):
+    """App display name, breadcrumbs, and page titles use 'Guest Requisition Form' rather than 'Guest House'."""
+    c = app.test_client()
+    home_html = as_user(c, "1003").get("/").get_data(as_text=True)
+    assert "Guest Requisition Form" in home_html
+    assert "Guest House" not in home_html
+
+    dash_html = as_user(c, "1003").get("/apps/guest_house/", follow_redirects=True).get_data(as_text=True)
+    assert "<title>Guest Requisition Form dashboard · One Nest</title>" in dash_html
+    assert "/ Guest Requisition Form</div>" in dash_html
+
+    appr_html = as_user(c, "1003").get("/apps/guest_house/approvals").get_data(as_text=True)
+    assert "<title>Guest Requisition Form approvals · One Nest</title>" in appr_html
+
+    rep_html = as_user(c, "1003").get("/apps/guest_house/reports").get_data(as_text=True)
+    assert "<title>Guest Requisition Form reports · One Nest</title>" in rep_html
+
+    apps_html = as_user(c, "admin").get("/admin/apps").get_data(as_text=True)
+    assert "<h3>Guest Requisition Form</h3>" in apps_html
+
+    cfg_html = as_user(c, "admin").get("/admin/apps/guest_house").get_data(as_text=True)
+    assert "<title>Guest Requisition Form configuration · One Nest</title>" in cfg_html
+    assert "<h1>Guest Requisition Form - configuration</h1>" in cfg_html
+
+
+
 
 
 
