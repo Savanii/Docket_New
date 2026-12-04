@@ -411,6 +411,7 @@ def _read_form(req):
     """Fill req + guests from the submitted form. Returns a list of errors."""
     with db.session.no_autoflush:  # half-filled guests must not be flushed by the lookups below
         return _read_form_fields(req)
+        
 
 
 def _read_form_fields(req):
