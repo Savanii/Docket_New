@@ -15,10 +15,16 @@ depends_on = None
 
 
 def upgrade():
-    with op.batch_alter_table('other_apps_items') as batch:
-        batch.add_column(sa.Column('icon_file', sa.String(length=255), nullable=False, server_default=''))
+    conn = op.get_bind()
+    cols = {col["name"] for col in sa.inspect(conn).get_columns("other_apps_items")}
+    if "icon_file" not in cols:
+        with op.batch_alter_table("other_apps_items") as batch:
+            batch.add_column(sa.Column("icon_file", sa.String(length=255), nullable=False, server_default=""))
 
 
 def downgrade():
-    with op.batch_alter_table('other_apps_items') as batch:
-        batch.drop_column('icon_file')
+    conn = op.get_bind()
+    cols = {col["name"] for col in sa.inspect(conn).get_columns("other_apps_items")}
+    if "icon_file" in cols:
+        with op.batch_alter_table("other_apps_items") as batch:
+            batch.drop_column("icon_file")
